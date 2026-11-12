@@ -52,6 +52,7 @@ final class WallpaperPlayer {
     private boolean closed;
     private boolean loading;
     private String displayed = "";
+    private Runnable pictureChanged;
     /** wallpaper_captions: the shown picture's name from wallpapers/captions.txt; null when off or there are none. */
     private final TextView caption;
     private final Map<String, String> names;
@@ -146,6 +147,7 @@ final class WallpaperPlayer {
         current = null;
         displayed = "";
         root.setBackgroundColor(backgroundColor);
+        if (pictureChanged != null) pictureChanged.run();
     }
 
     /** The pictures the rotation picks from now: wallpaper_moods' group for the time of day, or the whole collection. */
@@ -195,6 +197,7 @@ final class WallpaperPlayer {
                 show(bitmap);
                 displayed = next.getName();
                 showCaption(true);
+                if (pictureChanged != null) pictureChanged.run();
                 if (!displayed.equals(previous) || changed == 0) {
                     preferences.edit().putString("image", displayed)
                             .putLong("changed", System.currentTimeMillis()).apply();
@@ -257,6 +260,16 @@ final class WallpaperPlayer {
         StringBuilder key = new StringBuilder();
         for (File file : images) key.append(file.getName()).append(':').append(file.length()).append(';');
         return key.toString();
+    }
+
+    /** The picture on screen now, or null: for EyesView, which cuts its sprites from it. */
+    Bitmap picture() {
+        return current;
+    }
+
+    /** Run on the main thread after the picture on screen changed or was released (EyesView follows it). */
+    void onPictureChanged(Runnable listener) {
+        pictureChanged = listener;
     }
 
     /** Puts a picture on screen and releases the previous one after a frame has drawn the new one. */

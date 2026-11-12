@@ -1,7 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="84dp">
-    <TextView android:id="@+id/btnLibrary" style="@style/TopButton"
-        android:layout_gravity="center" android:text="@string/app_library"
-        android:drawableStart="@drawable/ic_apps_pill" />
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent" android:layout_height="84dp"
+    android:clipChildren="false">
+    <LinearLayout
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="center" android:orientation="horizontal"
+        android:clipChildren="false">
+        <TextView android:id="@+id/btnLibrary" style="@style/TopButton"
+            android:text="@string/app_library"
+            android:drawableStart="@drawable/ic_apps_pill" />
+        <!-- look_menu: opens the Theme panel. Gone unless a theme turns look_menu on. -->
+        <TextView android:id="@+id/btnTheme" style="@style/TopButton"
+            android:layout_marginStart="14dp"
+            android:text="Theme"
+            android:drawableStart="@drawable/ic_picture"
+            android:visibility="gone"
+            tools:ignore="HardcodedText" />
+    </LinearLayout>
 </FrameLayout>

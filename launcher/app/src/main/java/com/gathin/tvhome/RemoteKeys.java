@@ -391,6 +391,7 @@ final class RemoteKeys {
                 start(ctx, dream);
                 break;
             case "settings":
+                QuickBarWindow.allowNextSettings();
                 start(ctx, SystemSettings.intent(ctx, Settings.ACTION_SETTINGS));
                 break;
             case "wifi":

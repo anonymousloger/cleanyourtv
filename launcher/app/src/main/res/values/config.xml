@@ -18,9 +18,12 @@
     <!-- Apps pinned to the dock row at the bottom, in this order. Missing apps are skipped. -->
     <string-array name="dock_apps">
         <item>com.netflix.ninja</item>
-        <item>com.amazon.amazonvideo.livingroom</item>
         <item>com.google.android.youtube.tv</item>
         <item>in.startv.hotstar</item>
+        <item>com.crunchyroll.crunchyroid</item>
+        <item>com.amazon.amazonvideo.livingroom</item>
+        <item>com.sonyliv</item>
+        <item>com.apple.atve.androidtv.appletv</item>
     </string-array>
     <!-- With fewer dock_apps than columns (or a dock app that is not installed), the free dock slots take
          the first grid apps, so the dock never shows a gap. false leaves them empty (#162); a theme can
@@ -29,12 +32,11 @@
 
     <!-- Apps never shown as tiles (e.g. the Live TV app, which the Inputs menu already covers). -->
     <string-array name="hidden_apps">
-        <item>com.mediatek.wwtv.tvcenter</item>
-        <item>com.mitv.gallery</item>
+        <item>com.cltv.hybrid</item>
     </string-array>
 
     <!-- The TV's Live TV / tuner app, offered at the end of the Inputs menu. Leave empty to omit. -->
-    <string name="live_tv_package" translatable="false">com.mediatek.wwtv.tvcenter</string>
+    <string name="live_tv_package" translatable="false"></string>
 
     <!-- Open the Live TV app above the first time Home comes up after the TV is switched on, for sets that are
          mostly used for broadcast TV. Once per boot: Home after that stays Home. Can also be set with
@@ -143,6 +145,44 @@
          the helper's own. Leave it off where a tap is one step. A theme can set it ("consume_volume_keys"). -->
     <bool name="consume_volume_keys">false</bool>
 
+    <!-- true: the key helpers stop filtering keys for two seconds after each volume change, and for at most
+         eight seconds while volume keeps changing. For firmware where a bound key-filtering helper makes a held
+         volume key step once per press and the helper never receives the volume key, so consume_volume_keys has
+         nothing to repeat (Formenty FEL75P, Realtek Google TV 14): the first tap moves one step, and a volume key
+         held within the pause ramps. Mapped buttons do nothing until the pause ends, then they work again.
+         Needs key_filter on; ignored with gamepad_passthrough. A theme can set it ("volume_ramp_pause"). -->
+    <bool name="volume_ramp_pause">true</bool>
+
+    <!-- true: every app tile is the app's mark alone, in one whitish grey with no card behind it, taken from its
+         banner or icon (LogoMask). The glow keeps the app's colour. A theme can set it ("logo_tiles"). -->
+    <bool name="logo_tiles">true</bool>
+    <!-- true: the wallpaper eyes blink. false leaves them open while they still follow the focus and spin on wake.
+         A theme can set it ("eye_blinks"). The Theme panel's Eye blinks row writes over this. -->
+    <bool name="eye_blinks">true</bool>
+    <!-- true: Home's clock as a counter dial (DialClock): large hours and minutes, and beside them the seconds over
+         AM/PM. Each digit is its own wheel and rolls only when it changes. Redraws once a second while Home is on
+         screen. A theme can set it ("clock_seconds"). -->
+    <bool name="clock_seconds">false</bool>
+    <!-- Eyes of a character in a single fixed wallpaper that follow the focused view, blink at random and spin
+         once when the screen comes on (EyesView). One item per eye, in the coordinates of the wallpaper as shown
+         on a 1920-wide screen: "cx,cy,r,#fill,#lid,x1,y1,x2,y2,..." - iris centre and radius, the shadow left
+         where the iris moved away, the lid colour, then the eye opening as a polygon that follows the lids and
+         stops at any hair in front. More polygons may follow, each after a "|", for parts of the eye only the
+         lid reaches. Ignored with a rotating collection. A theme can set it ("eyes"). Leave empty to omit. -->
+    <!-- A package whose colour every glow takes while it is on Home, instead of the focused app's own: the glow
+         then fades out and back in with the app's name on each move. A theme can set it ("glow_app"). Leave
+         empty for each app's colour. -->
+    <string name="glow_app" translatable="false"></string>
+    <string-array name="eyes" translatable="false">
+    </string-array>
+    <!-- true: a dock tile shows its name under it while it is focused, as grid tiles do, and the band grows down
+         to hold it. For a dock without the big title above it (dock_title false). A theme can set it
+         ("focus_names"). -->
+    <bool name="focus_names">false</bool>
+    <!-- true: an app opens by growing out of the tile it was opened from, instead of the short fade. A theme can
+         set it ("launch_zoom"). -->
+    <bool name="launch_zoom">false</bool>
+
     <!-- true: Channel Up/Down do nothing while Home is in front. Unhandled, they open the TV's Live TV app (Sony
          BRAVIA, Android 9: com.sony.dtv.tvx), which is a stray press on a set nobody watches broadcast on. Inside any
          other app the keys go on as before, and no key helper is needed. A theme can set it
@@ -174,11 +214,22 @@
          a temporary `Log.d` in the helper's `onKeyEvent`: `getKeyCode()`, `getScanCode()`, `getDeviceId()`, read
          after a HOME_KEY_SERVICE=1 rebuild. Leave empty to omit. -->
     <integer-array name="settings_key_keycodes">
+        <!-- Quick settings bar: Info (165) and Guide (172). This remote's own settings button is KEYCODE_NOTIFICATION
+             (83); it is not listed here, so it opens TV Settings through the theme's "83:settings" app key. The gear
+             (KEYCODE_SETTINGS) opens TV Settings as well. -->
+        <item>165</item>
+        <item>172</item>
     </integer-array>
     <!-- What those Settings buttons open: false, the TV's Settings; true, a small glass panel at the top right
          with TV settings, Display, Network, Apps (re-enable an app) and Launcher settings, over whatever is on screen.
          Both keys can also be set from a theme's config.json ("settings_key_keycodes": [83]). -->
     <bool name="settings_key_panel">false</bool>
+    <!-- true: the Settings button (the gear or wrench, KEYCODE_SETTINGS, plus settings_key_keycodes and
+         settings_key_scancodes) opens a bar along the bottom over the app that is playing, Netflix included.
+         Tiles change there. The app stays where it is. The Menu button is not used. Over another app the
+         button only arrives when HomeKeyService or InputKeyService is enabled. false opens Settings, or the
+         small panel when settings_key_panel is on. A theme can set it ("settings_key_bar"). -->
+    <bool name="settings_key_bar">true</bool>
     <!-- true: those Settings buttons clear the TV Settings task before opening Settings (with settings_key_panel off).
          On some MediaTek boards KEYCODE_SETTINGS is also a global key: com.mediatek.tv.service opens Display & Sound in
          the same task before the helper sees the press, so Settings stacked on it and Back landed there (Skyworth
@@ -409,7 +460,7 @@
 
     <!-- Tiles per row in the grid; the dock always has this many slots. Tiles are 180dp wide at 4 columns and
          shrink to fit from 5 up (about 144dp at 5, 117dp at 6 on a 1080p TV). -->
-    <integer name="columns">4</integer>
+    <integer name="columns">7</integer>
 
     <!-- Basic motion is on; advanced effects are opt-in in the launcher's own Settings screen. -->
     <bool name="animations">true</bool>
@@ -545,8 +596,9 @@
          keeps its own glow. Can also be set with "glow_style": "horizon" in a theme's config.json. -->
     <string name="glow_style" translatable="false">radial</string>
     <!-- The focus highlight's look: glass (the default: a translucent slab with a bright top sheen, a crisp rim and a
-         faint outer glow), rim (the crisp rim alone, no sheen, fill or glow, for a quiet focus over a wallpaper) or
-         halo (the rim with a lighter outer glow). Can also be set with "glass_style": "rim" in a theme's config.json. -->
+         faint outer glow), rim (the crisp rim alone, no sheen, fill or glow, for a quiet focus over a wallpaper),
+         halo (the rim with a lighter outer glow), spotlight (no box: a soft pool of light behind the focused tile) or
+         soft (the glass slab at its quietest: a hairline rim, a faint fill and barely any outer glow). Can also be set with "glass_style": "rim" in a theme's config.json. -->
     <string name="glass_style" translatable="false">glass</string>
 
     <!-- Tiles drawn from the app's icon and name instead of its banner (for banners that crop badly). -->

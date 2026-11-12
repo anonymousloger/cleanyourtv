@@ -20,6 +20,13 @@ public class GlassStyleTest {
     }
 
     @Test
+    public void spotlightByNameAnyCase() {
+        assertEquals(Config.GLASS_SPOTLIGHT, Config.glassStyle("spotlight"));
+        assertEquals(Config.GLASS_SPOTLIGHT, Config.glassStyle(" Spotlight"));
+        assertEquals(Config.GLASS_SOFT, Config.glassStyle("Soft"));
+    }
+
+    @Test
     public void anythingElseIsGlass() {
         assertEquals(Config.GLASS_DEFAULT, Config.glassStyle("glass"));
         assertEquals(Config.GLASS_DEFAULT, Config.glassStyle(""));

@@ -1,6 +1,7 @@
 package com.gathin.tvhome;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
@@ -61,6 +62,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         /** Hold OK on a tile: the activity shows the tile menu (move, remove from Home, app info). */
         void onTileLongPress(int position, View card);
         void onLibraryUp();
+        /** The Theme pill beside the App library pill (look_menu). */
+        default void onThemeRequested() {
+        }
         /** A tile whose launch_actions entry is "input:<id>": switch to that TV input instead of opening an app. */
         void onOpenInput(String inputId);
     }
@@ -80,6 +84,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         int ambient;
         /** uniform_tiles card fill, top and bottom colour; null until sampled from the icon. */
         int[] backdrop;
+        /** frost_tiles: this app's pane of frosted glass; null until the tile is first bound. */
+        Drawable frost;
 
         Entry(String label, ComponentName component, Drawable banner, Drawable icon) {
             this(APP, label, component, banner, icon, null, 0);
@@ -218,6 +224,14 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final Map<String, String> appLabels, appBanners;
     /** Every app tile is its icon on a card tinted from that icon, never its banner (config.xml, uniform_tiles). */
     private final boolean uniformTiles;
+    /** Every app tile is its mark in whitish grey on no card (logo_tiles, LogoMask). */
+    private final boolean logoTiles;
+    /** focus_names: a dock tile shows its name under it while focused. launch_zoom: an app grows out of its tile. */
+    private final boolean focusNames, launchZoom;
+    /** frost_tiles: a pane of frosted glass in the app's colour behind each mark. look_menu: the Theme pill. */
+    private final boolean frostTiles, themeButton;
+    /** glow_app: the full-screen glow takes this package's colour while it is on Home; empty for each app's own. */
+    private final String glowApp;
     /** Packages drawn from their icon and name even when they have a banner (config.xml icon_tiles). */
     private final Set<String> iconTiles;
     private final List<Entry> items = new ArrayList<>();
@@ -248,6 +262,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         this.appLabels = cfg.appLabels;
         this.appBanners = cfg.appBanners;
         this.uniformTiles = cfg.uniformTiles;
+        this.logoTiles = cfg.logoTiles;
+        this.focusNames = cfg.focusNames;
+        this.launchZoom = cfg.launchZoom;
+        this.frostTiles = cfg.frostTiles;
+        this.themeButton = cfg.lookMenu;
+        this.glowApp = cfg.glowApp;
         // Tiles keep their identity across reload(), so a focused tile stays on its app instead of
         // its view being rebound to whatever app now sits in that slot.
         setHasStableIds(true);
@@ -307,6 +327,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             Drawable icon = banner == null ? ri.loadIcon(pm) : null;
             if (card != null) {
                 fresh.add(new Entry(Entry.CARD, label, component, banner, icon, card.caption, card.accent));
+            } else if (logoTiles) {
+                // The glow keeps the app's own colour, sampled before the artwork is reduced to its mark.
+                Drawable art = banner != null ? banner : icon;
+                Entry entry = new Entry(label, component, LogoMask.of(ctx.getResources(), art, banner != null), null);
+                entry.ambient = vividColor(art);
+                fresh.add(entry);
             } else {
                 fresh.add(new Entry(label, component, banner, icon));
             }
@@ -403,12 +429,21 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             View button = row.findViewById(R.id.btnLibrary);
             button.setOnClickListener(v -> listener.onLibraryRequested());
             button.setOnFocusChangeListener((v, focused) -> { if (focused) listener.onLibraryFocused(); });
-            button.setOnKeyListener((v, key, event) -> {
+            View theme = row.findViewById(R.id.btnTheme);
+            theme.setVisibility(themeButton ? View.VISIBLE : View.GONE);
+            theme.setOnClickListener(v -> listener.onThemeRequested());
+            theme.setOnFocusChangeListener((v, focused) -> { if (focused) listener.onLibraryFocused(); });
+            // Left and Right move between the two pills; nothing else is beside them.
+            View.OnKeyListener keys = (v, key, event) -> {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
                 if (key == KeyEvent.KEYCODE_DPAD_UP) listener.onLibraryUp();
+                if (key == KeyEvent.KEYCODE_DPAD_RIGHT && v == button && themeButton) theme.requestFocus();
+                if (key == KeyEvent.KEYCODE_DPAD_LEFT && v == theme) button.requestFocus();
                 return key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN
                         || key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT;
-            });
+            };
+            button.setOnKeyListener(keys);
+            theme.setOnKeyListener(keys);
             return new RecyclerView.ViewHolder(row) { };
         }
         View v = LayoutInflater.from(parent.getContext()).inflate(R.layout.item_app, parent, false);
@@ -430,6 +465,15 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             nameLp.height = Math.round(20 * density);
             int pad = Math.round(4 * density);
             v.setPadding(v.getPaddingLeft(), pad, v.getPaddingRight(), pad);
+        }
+        if (logoTiles) {
+            // A mark carries no name of its own, so the one under it must be whole: smaller, one size for every
+            // tile, and as wide as the grid cell instead of the tile, with nothing cut off into an ellipsis.
+            nameLp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            TextView text = (TextView) name;
+            text.setTextSize(11f);
+            text.setLetterSpacing(0f);
+            text.setEllipsize(null);
         }
         name.setLayoutParams(nameLp);
         // A sideways row would stretch a match_parent item across the whole screen: give it a grid column's width.
@@ -478,19 +522,36 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         // The dock has no labels, unless always_show_names asks for them (DockDecoration then makes room in the band).
         // In a single row every tile is the dock's kind: the big title above names it.
         boolean dockKind = DockSlots.inDockRow(dockRow, singleRow, position, dockSize);
-        h.name.setVisibility(dockKind && restNameAlpha == 0f ? View.INVISIBLE : View.VISIBLE);
+        h.name.setVisibility(dockKind && restNameAlpha == 0f && !focusNames ? View.INVISIBLE : View.VISIBLE);
         h.inDock = dockKind;
+        // A logo mark is clipped to the same rounded rect the glass highlight uses, and it does not grow a second
+        // time inside the card: that extra scale, and a card with no outline, drew the mark past the highlight.
+        boolean mark = logoTiles && e.kind == Entry.APP;
+        h.mark = mark;
+        float density = ctx.getResources().getDisplayMetrics().density;
         boolean focused = h.card.isFocused();   // a rebind after reload() can hit the focused tile
         h.name.setAlpha(focused ? 1f : restNameAlpha);
         h.card.setScaleX(focused && animations ? focusScale() : 1f);
         h.card.setScaleY(focused && animations ? focusScale() : 1f);
-        h.card.setTranslationY(focused && advancedEffects && !dockKind ? -4f * ctx.getResources().getDisplayMetrics().density : 0f);
-        h.card.setTranslationZ(focused && advancedEffects ? 8f * ctx.getResources().getDisplayMetrics().density : 0f);
-        h.banner.setScaleX(focused && advancedEffects ? 1.035f : 1f);
-        h.banner.setScaleY(focused && advancedEffects ? 1.035f : 1f);
+        h.card.setTranslationY(focused && advancedEffects && !dockKind ? -4f * density : 0f);
+        h.card.setTranslationZ(focused && advancedEffects && !mark ? 8f * density : 0f);
+        h.banner.setScaleX(focused && advancedEffects && !mark ? 1.035f : 1f);
+        h.banner.setScaleY(focused && advancedEffects && !mark ? 1.035f : 1f);
+        int inset = mark ? Math.round(LOGO_INSET_DP * density) : 0;
+        h.banner.setPadding(inset, inset, inset, inset);
         // A fully opaque banner covers the whole card (centerCrop), so the card's own fill under it is drawn for
         // nothing on every frame; keep it under banners with transparent parts and under icon tiles.
         h.card.setBackground(e.banner != null && e.banner.getOpacity() == PixelFormat.OPAQUE ? null : h.cardBackground);
+        if (logoTiles && e.kind == Entry.APP) {
+            if (frostTiles && e.frost == null) {
+                e.frost = frost(ambientColorAt(position), cornerRadius(h.card.getLayoutParams().width,
+                        ctx.getResources().getDisplayMetrics().density));
+            }
+            h.card.setBackground(frostTiles ? e.frost : null);
+        }
+        // The outline clips the mark to the highlight's rounded rect. Logo tiles keep translationZ at 0, so the
+        // same outline does not cast a card-shaped shadow under the focused tile.
+        h.card.setOutlineProvider(h.outline);
         if (uniformTiles && e.banner == null) {
             if (e.backdrop == null) e.backdrop = backdrop(e.icon, ambientColorAt(position));
             h.card.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, e.backdrop));
@@ -509,7 +570,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             h.label.setText(e.label);
             h.label.setVisibility(uniformTiles ? View.GONE : View.VISIBLE);
         }
-        h.card.setOnClickListener(v -> launch(e));
+        h.card.setOnClickListener(v -> launch(e, v));
         h.card.setOnLongClickListener(v -> {
             if (tileMenu) {
                 int pos = h.getBindingAdapterPosition();
@@ -526,9 +587,25 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         });
     }
 
+    /**
+     * frost_tiles: a pane of frosted glass in the app's colour. The tint is light and thins towards the bottom, with
+     * a pale sheen over the top and no rim, so the pane reads as a soft shade of the app's colour, not a box. No
+     * blur: the wallpaper shows through the tint as it is.
+     */
+    private Drawable frost(int color, float radius) {
+        int rgb = color & 0xFFFFFF;
+        GradientDrawable pane = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x47000000 | rgb, 0x1F000000 | rgb});
+        pane.setCornerRadius(radius);
+        GradientDrawable sheen = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{0x1AFFFFFF, 0x08FFFFFF, 0x00FFFFFF});
+        sheen.setCornerRadius(radius);
+        return new android.graphics.drawable.LayerDrawable(new Drawable[]{pane, sheen});
+    }
+
     /** Opens the tile's activity by explicit component, with no extras: a card can name nothing else. */
     @SuppressWarnings("deprecation")
-    private void launch(Entry e) {
+    private void launch(Entry e, View tile) {
         if (e.kind == Entry.HOME_SETTINGS) {
             ctx.startActivity(new Intent(ctx, HomeSettingsActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -553,9 +630,15 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             if (ctx.getPackageManager().resolveActivity(byAction, 0) != null) i = byAction;
         }
         try {
-            ctx.startActivity(i);
+            // launch_zoom: the app's window grows out of the tile it was opened from.
+            boolean zoom = launchZoom && animations && !reducedMotion && tile.getWidth() > 0;
+            if (zoom) {
+                ctx.startActivity(i, ActivityOptions.makeScaleUpAnimation(tile, 0, 0, tile.getWidth(), tile.getHeight()).toBundle());
+            } else {
+                ctx.startActivity(i);
+            }
             if (cinematic) LastOpened.record(ctx, e.pkg);
-            if (advancedEffects && !reducedMotion && ctx instanceof Activity) {
+            if (!zoom && advancedEffects && !reducedMotion && ctx instanceof Activity) {
                 ((Activity) ctx).overridePendingTransition(R.anim.app_open_enter, R.anim.app_open_exit);
             }
         } catch (Exception ex) {
@@ -681,6 +764,16 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     /** A vivid colour sampled from the app's banner (or icon), cached per entry; a card's accent when it set one. */
+    /** The colour of the full-screen glow for this tile: glow_app's while that app is on Home, else the tile's own. */
+    int screenGlowColorAt(int position) {
+        if (!glowApp.isEmpty()) {
+            for (int i = 0; i < items.size(); i++) {
+                if (glowApp.equals(items.get(i).pkg)) return ambientColorAt(i);
+            }
+        }
+        return ambientColorAt(position);
+    }
+
     int ambientColorAt(int position) {
         if (position < 0 || position >= items.size()) return 0xFF444444;
         Entry e = items.get(position);
@@ -692,6 +785,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     /** Share of the tile height the icon takes in uniform_tiles mode (onCreateViewHolder). */
     private static final float ICON_SHARE = 0.62f;
+    /** logo_tiles: gap between the mark and the glass rim, so the mark sits inside the highlight. */
+    private static final float LOGO_INSET_DP = 5f;
 
     /**
      * The colour covering most of an icon, for a card that should read as that app: a small saturated badge
@@ -904,6 +999,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         final View card;
         /** item_app.xml's tile_bg: the dark card behind an icon tile, or behind a banner that has transparent parts. */
         final Drawable cardBackground;
+        /** The card's rounded outline, which clips it and shapes its shadow. */
+        final ViewOutlineProvider outline;
         final ImageView banner;
         final ImageView icon;
         final TextView label;
@@ -916,6 +1013,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         final boolean overshoot;
         /** A dock tile: it grows in place without advanced_effects' lift, which reads as off-centre in the band (#2135). */
         boolean inDock;
+        /** logo_tiles: the mark stays inside the highlight, with no second scale and no shadow. */
+        boolean mark;
 
         Holder(View v, TileListener listener, boolean animations, boolean advancedEffects,
                boolean reducedMotion, float restNameAlpha, boolean overshoot) {
@@ -933,13 +1032,14 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             this.overshoot = overshoot;
 
             final float density = v.getResources().getDisplayMetrics().density;
-            card.setOutlineProvider(new ViewOutlineProvider() {
+            outline = new ViewOutlineProvider() {
                 @Override
                 public void getOutline(View view, Outline outline) {
                     // 16dp at the design width, scaled down with the tile so small tiles keep the same shape.
                     outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadius(view.getWidth(), density));
                 }
-            });
+            };
+            card.setOutlineProvider(outline);
             card.setClipToOutline(true);
 
             card.setOnKeyListener((view, keyCode, event) -> {
@@ -956,6 +1056,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 name.animate().cancel();
                 float scale = !animations ? 1f : advancedEffects ? 1.12f : 1.10f;
                 float s = focused ? scale : 1f;
+                // A logo mark must not pass the glass, which is sized to this scale and no further. The overshoot
+                // and the banner's extra scale both did.
+                boolean lift = focused && advancedEffects && !inDock;
+                boolean shadow = focused && advancedEffects && !mark;
                 if (!animations) {
                     view.setScaleX(1f);
                     view.setScaleY(1f);
@@ -969,8 +1073,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     // A short zoom with no hardware layer: building a layer for so short an animation costs more
                     // frames than it saves. The name just appears instead of fading.
                     view.animate().scaleX(s).scaleY(s)
-                            .translationY(focused && advancedEffects && !inDock ? -4f * density : 0f)
-                            .translationZ(focused && advancedEffects ? 8f * density : 0f)
+                            .translationY(lift ? -4f * density : 0f)
+                            .translationZ(shadow ? 8f * density : 0f)
                             .setDuration(focused ? Motion.REDUCED_MS : 60)
                             .setInterpolator(new DecelerateInterpolator())
                             .start();
@@ -980,16 +1084,22 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     // Only on focus: snapping it back to -6dp while it fades out would jump it up over the tile.
                     if (focused) name.setTranslationY(density * 4f);
                 } else {
-                    view.animate().scaleX(s).scaleY(s)
-                            .translationY(focused && advancedEffects && !inDock ? -4f * density : 0f)
-                            .translationZ(focused && advancedEffects ? 8f * density : 0f)
+                    // A hardware layer skips the outline clip on some builds, so a logo mark animates without one
+                    // and stays inside the highlight for the whole zoom.
+                    android.view.ViewPropertyAnimator zoom = view.animate().scaleX(s).scaleY(s)
+                            .translationY(lift ? -4f * density : 0f)
+                            .translationZ(shadow ? 8f * density : 0f)
                             .setDuration(advancedEffects ? (focused ? 220 : 170) : (focused ? 260 : 180))
-                            .setInterpolator(focused && !overshoot ? new DecelerateInterpolator(1.5f)
-                                    : new OvershootInterpolator(focused ? (advancedEffects ? 0.7f : 1.6f) : 0f))
-                            .withLayer().start();
-                    if (advancedEffects) {
+                            .setInterpolator(focused && (!overshoot || mark) ? new DecelerateInterpolator(1.5f)
+                                    : new OvershootInterpolator(focused ? (advancedEffects ? 0.7f : 1.6f) : 0f));
+                    if (!mark) zoom.withLayer();
+                    zoom.start();
+                    if (advancedEffects && !mark) {
                         banner.animate().scaleX(focused ? 1.035f : 1f).scaleY(focused ? 1.035f : 1f)
                                 .setDuration(280).start();
+                    } else {
+                        banner.setScaleX(1f);
+                        banner.setScaleY(1f);
                     }
                     name.animate().alpha(focused ? 1f : restNameAlpha)
                             .translationY(focused ? density * 4f : -density * 6f)

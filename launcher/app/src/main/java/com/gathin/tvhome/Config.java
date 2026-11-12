@@ -43,6 +43,15 @@ final class Config {
     static final String ROWS_BELOW_DOCK_KEY = "rows_below_dock";
     static final String WALLPAPER_CHOICE_KEY = "wallpaper_choice";
     static final String DOCK_OPACITY_KEY = "dock_opacity";
+    /**
+     * The Theme panel's choices (look_menu), kept with the Launcher settings choices. A choice wins over the theme
+     * either way; a row nobody has touched leaves the theme's own value.
+     */
+    static final String LOOK_LOGO_TILES = "look_logo_tiles", LOOK_CLOCK_SECONDS = "look_clock_seconds",
+            LOOK_EYES = "look_eyes", LOOK_FIXED_GLOW = "look_fixed_glow", LOOK_SOFT_GLOW = "look_soft_glow",
+            LOOK_GLASS = "look_glass", LOOK_VOLUME_RAMP = "look_volume_ramp", LOOK_FROST = "look_frost",
+            LOOK_DATE = "look_date", LOOK_SPOTLIGHT = "look_spotlight", LOOK_DOCK_TITLE = "look_dock_title",
+            LOOK_ZOOM = "look_zoom", LOOK_BLINKS = "look_blinks";
     static final String CLOCK_FORMAT_KEY = "clock_format";
     /**
      * Counts the changes made in Launcher settings. Home remembers the count it was built with and rebuilds on
@@ -67,6 +76,8 @@ final class Config {
     final List<String> libraryExcludedApps;
     final String liveTvPackage;
     final String liveTvAction;
+    /** Package whose colour every glow takes, instead of the focused app's (glow_app); empty for none. */
+    final String glowApp;
     final String liveTvInputId;
     /** Package to the action its tile sends instead of opening the start screen (config.xml, launch_actions). */
     final Map<String, String> launchActions;
@@ -154,6 +165,22 @@ final class Config {
     final boolean showHomeSettingsShortcut;
     /** One line under the clock: CPU, free memory, free storage. Off unless config or a theme turns it on. */
     final boolean showStats;
+    /** Tiles as the app's mark in whitish grey, no card (logo_tiles). */
+    final boolean logoTiles;
+    /** Rolling seconds beside Home's clock (clock_seconds). */
+    final boolean clockSeconds;
+    /** A dock tile shows its name under it while it is focused (focus_names). */
+    final boolean focusNames;
+    /** An app opens by growing out of its tile (launch_zoom). */
+    final boolean launchZoom;
+    /** With logo_tiles, each mark sits on a pane of frosted glass in its app's colour (a theme's frost_tiles). */
+    boolean frostTiles;
+    /** The line above the clock is the day and date, "WED 11 NOV", in the greeting's place (a theme's date_greeting). */
+    boolean dateGreeting;
+    /** What the theme itself has, before the Theme panel's choices: the panel offers these rows only then. */
+    boolean themeEyes, themeGlowApp;
+    /** The wallpaper eyes blink. The Theme panel can turn just the blinks off (eye_blinks); the gaze stays. */
+    boolean eyeBlinks;
     /** game_day: the package of an add-on that publishes each team's next game (GameDay); empty = off. */
     final String gameDay;
     /** App library pill after the last Home row (config.xml app_library). */
@@ -174,6 +201,8 @@ final class Config {
     final int[] inputKeycodes;
     /** Remote buttons that open an app, "keycode:package" or "KEYCODE_NAME:package" (config.xml app_keys). */
     final List<String> appKeys;
+    /** Eyes in the wallpaper that follow the focus (eyes, EyesView); empty for none. */
+    final List<String> eyes;
     /** Whether the key services request key filtering (config.xml or theme key_filter); false keeps key
      *  auto-repeat working on firmware whose AccessibilityInputFilter drops repeats (TCL Android 12). */
     final boolean keyFilter;
@@ -181,6 +210,8 @@ final class Config {
     final boolean gamepadPassthrough;
     /** With keyFilter on, the key services swallow Volume Up/Down and repeat a held one themselves (consume_volume_keys). */
     final boolean consumeVolumeKeys;
+    /** With keyFilter on, the key services stop filtering for two seconds after a volume change (volume_ramp_pause). */
+    final boolean volumeRampPause;
     /** Channel Up/Down do nothing while Home is in front, instead of opening the TV's Live TV app. */
     final boolean homeIgnoreChannelKeys;
     /** Stock launcher whose home screen is sent back here if the firmware revives it (config.xml stock_home_redirect). */
@@ -199,6 +230,8 @@ final class Config {
     final String clockFormat;
     /** The Settings button opens the quick settings panel instead of the TV's Settings (settings_key_panel). */
     final boolean settingsKeyPanel;
+    /** The Settings button opens a bottom bar over the open app (settings_key_bar). Menu is not used. */
+    final boolean settingsKeyBar;
     /** Home puts the remote's accessibility helpers back after a force stop (restore_key_services; ServiceRepair). */
     final boolean restoreKeyServices;
     /** Whether themes may show a wallpaper (config.json, wallpaper). */
@@ -211,6 +244,12 @@ final class Config {
     final int wallpaperDim;
     /** The dock band's opacity in percent (config.json dock_opacity, 30-100): below 100 the wallpaper shows through. */
     final int dockOpacity;
+    /** Strength of the full-screen glow in percent, 10 to 100 (a theme's glow_opacity); 100 is the stock glow. */
+    final int glowOpacity;
+    /** The remote's Menu key opens the Look panel on Home (a theme's look_menu). */
+    final boolean lookMenu;
+    /** Refraction, sheen and a prism edge on the glass shapes (a theme's prism_glass). */
+    final boolean prismGlass;
     /**
      * Playback order for a wallpaper collection: {@code sequential} or {@code shuffle}. Missing or
      * invalid values keep the historical shuffle so existing themes rotate exactly as before.
@@ -252,11 +291,11 @@ final class Config {
     final Map<String, Set<String>> wallpaperMoods;
     /** Shape of the glow behind the focused app (config.xml, glow_style): {@link #GLOW_RADIAL} or {@link #GLOW_HORIZON}. */
     final String glowStyle;
-    /** The focus highlight's look (config.xml, glass_style): {@link #GLASS_DEFAULT}, {@link #GLASS_RIM} or {@link #GLASS_HALO}. */
+    /** The focus highlight's look (config.xml, glass_style): {@link #GLASS_DEFAULT}, {@link #GLASS_RIM}, {@link #GLASS_HALO} or {@link #GLASS_SPOTLIGHT}. */
     final String glassStyle;
 
     static final String GLOW_RADIAL = "radial", GLOW_HORIZON = "horizon";
-    static final String GLASS_DEFAULT = "glass", GLASS_RIM = "rim", GLASS_HALO = "halo";
+    static final String GLASS_DEFAULT = "glass", GLASS_RIM = "rim", GLASS_HALO = "halo", GLASS_SPOTLIGHT = "spotlight", GLASS_SOFT = "soft";
     /** Show each rotating wallpaper's name from wallpapers/captions.txt (config.xml / theme wallpaper_captions). */
     final boolean wallpaperCaptions;
     /** Answer VIEW_INPUTS with the Inputs menu (handle_view_inputs); see InputsRequestActivity. */
@@ -283,25 +322,26 @@ final class Config {
     final boolean dockBandAll;
 
     private Config(List<String> dockApps, boolean fillDock, List<String> hiddenApps, List<String> libraryApps, List<String> libraryExcludedApps, String liveTvPackage,
-                   String liveTvAction, String liveTvInputId, Map<String, String> launchActions, Map<String, String> appLabels,
+                   String liveTvAction, String glowApp, String liveTvInputId, Map<String, String> launchActions, Map<String, String> appLabels,
                    Map<String, String> appBanners, String sourcePanelService, String sourcePanelAction,
                    String sourcePanelExtra, boolean coocaaSources, String inputAction, List<String> inputSources,
                    String inputUriScheme, int columns, int rowsBelowDock, boolean animations, boolean advancedEffects,
                    boolean shamsiDate, String greetingName, boolean moduleCards, boolean reducedMotion, boolean bootToLiveTv, boolean openOnStartChoice, boolean dockTitle, boolean dockRow, boolean topMenu, boolean launcherSettingsButton, boolean reorderButton, boolean showNetworkPill, boolean showInputsPill, boolean iconOnlyButtons, boolean iconOnlyInputs, boolean libraryButton, boolean showLibraryPill, int wifiLabelWidth, boolean alwaysShowNames, boolean wallpaperTrueColor, boolean focusOvershoot, String vpnApp,
-                   boolean showHomeSettingsShortcut, boolean showStats, String gameDay, boolean appLibrary, boolean appLibrarySelection, boolean libraryOkOpens, boolean uniformTiles, int backgroundColor, int skyIntensity,
+                   boolean showHomeSettingsShortcut, boolean showStats, boolean logoTiles, boolean clockSeconds, boolean focusNames, boolean launchZoom, String gameDay, boolean appLibrary, boolean appLibrarySelection, boolean libraryOkOpens, boolean uniformTiles, int backgroundColor, int skyIntensity,
                    int[] settingsKeycodes, boolean settingsKeyPanel, boolean restoreKeyServices, boolean wallpaperEnabled, File wallpaper, List<File> wallpapers,
-                   int wallpaperRotationMinutes, int wallpaperDim, int dockOpacity, String wallpaperOrder, boolean overlayApplied,
-                   Festival festival, int[] inputKeycodes, List<String> appKeys, String stockHomeRedirect,
+                   int wallpaperRotationMinutes, int wallpaperDim, int dockOpacity, int glowOpacity, boolean lookMenu, boolean prismGlass, String wallpaperOrder, boolean overlayApplied,
+                   Festival festival, int[] inputKeycodes, List<String> appKeys, List<String> eyes, String stockHomeRedirect,
                    List<RaceWeekend.Race> raceCalendar, boolean cinematicHome, boolean ambientGlow, boolean appGlow, boolean fadeRows, int homeIdleClockMinutes,
                    boolean keyFilter, boolean dockGlass, String glowStyle, boolean wallpaperCaptions,
                    boolean handleViewInputs, boolean tileMenu, boolean dockEvenPadding, boolean dockBand, boolean cinematicDots, boolean cinematicWhiteFocus, boolean wifiStatusColor, int cinematicScrim, int cinematicArt,
-                   Map<String, Set<String>> wallpaperMoods, boolean gamepadPassthrough, boolean consumeVolumeKeys, boolean homeIgnoreChannelKeys, boolean powerOnHome, boolean homeLongPressHome, boolean wifiStatusWarnings, List<String> topBarApps, boolean showGreeting, boolean headerWhite, boolean clockWallpaper, int clockWallpaperDim, boolean clockGlow, String glassStyle, boolean singleRow, boolean dockBandAll, boolean lunarDate, int lunarUtcOffset, boolean dateBelowClock, boolean vpnPill, String locale, boolean powerOnHomeAlways, boolean inputsConnectedOnly, boolean inputsCecStateOnly,
+                   Map<String, Set<String>> wallpaperMoods, boolean gamepadPassthrough, boolean consumeVolumeKeys, boolean volumeRampPause, boolean homeIgnoreChannelKeys, boolean powerOnHome, boolean homeLongPressHome, boolean wifiStatusWarnings, List<String> topBarApps, boolean showGreeting, boolean headerWhite, boolean clockWallpaper, int clockWallpaperDim, boolean clockGlow, String glassStyle, boolean singleRow, boolean dockBandAll, boolean lunarDate, int lunarUtcOffset, boolean dateBelowClock, boolean vpnPill, String locale, boolean powerOnHomeAlways, boolean inputsConnectedOnly, boolean inputsCecStateOnly,
                    int openOnStartNetworkWait, boolean openOnStartOnWake, boolean iconOnlyVpn, String clockFormat, boolean backOpensClock, boolean glowSnap,
-                   boolean settingsKeyClearTask) {
+                   boolean settingsKeyClearTask, boolean settingsKeyBar) {
         this.handleViewInputs = handleViewInputs;
         this.tileMenu = tileMenu;
         this.inputKeycodes = inputKeycodes;
         this.appKeys = Collections.unmodifiableList(appKeys);
+        this.eyes = Collections.unmodifiableList(eyes);
         this.keyFilter = keyFilter;
         this.stockHomeRedirect = stockHomeRedirect;
         this.dockApps = Collections.unmodifiableList(dockApps);
@@ -311,6 +351,7 @@ final class Config {
         this.libraryExcludedApps = Collections.unmodifiableList(libraryExcludedApps);
         this.liveTvPackage = liveTvPackage;
         this.liveTvAction = liveTvAction;
+        this.glowApp = glowApp;
         this.liveTvInputId = liveTvInputId;
         this.launchActions = Collections.unmodifiableMap(launchActions);
         this.appLabels = Collections.unmodifiableMap(appLabels);
@@ -359,6 +400,10 @@ final class Config {
         this.vpnApp = vpnApp;
         this.showHomeSettingsShortcut = showHomeSettingsShortcut;
         this.showStats = showStats;
+        this.logoTiles = logoTiles;
+        this.clockSeconds = clockSeconds;
+        this.focusNames = focusNames;
+        this.launchZoom = launchZoom;
         this.gameDay = gameDay;
         this.appLibrary = appLibrary;
         this.appLibrarySelection = appLibrarySelection;
@@ -368,6 +413,7 @@ final class Config {
         this.skyIntensity = skyIntensity;
         this.settingsKeycodes = settingsKeycodes;
         this.settingsKeyPanel = settingsKeyPanel;
+        this.settingsKeyBar = settingsKeyBar;
         this.restoreKeyServices = restoreKeyServices;
         this.wallpaperEnabled = wallpaperEnabled;
         this.wallpaper = wallpaper;
@@ -375,6 +421,9 @@ final class Config {
         this.wallpaperRotationMinutes = wallpaperRotationMinutes;
         this.wallpaperDim = wallpaperDim;
         this.dockOpacity = dockOpacity;
+        this.glowOpacity = glowOpacity;
+        this.lookMenu = lookMenu;
+        this.prismGlass = prismGlass;
         this.wallpaperOrder = wallpaperOrder;
         this.overlayApplied = overlayApplied;
         this.festival = festival;
@@ -395,6 +444,7 @@ final class Config {
         this.wallpaperMoods = wallpaperMoods;
         this.gamepadPassthrough = gamepadPassthrough;
         this.consumeVolumeKeys = consumeVolumeKeys;
+        this.volumeRampPause = volumeRampPause;
         this.homeIgnoreChannelKeys = homeIgnoreChannelKeys;
         this.powerOnHome = powerOnHome;
         this.homeLongPressHome = homeLongPressHome;
@@ -428,6 +478,8 @@ final class Config {
         if (value == null) return GLASS_DEFAULT;
         String v = value.trim();
         if (GLASS_RIM.equalsIgnoreCase(v)) return GLASS_RIM;
+        if (GLASS_SPOTLIGHT.equalsIgnoreCase(v)) return GLASS_SPOTLIGHT;
+        if (GLASS_SOFT.equalsIgnoreCase(v)) return GLASS_SOFT;
         return GLASS_HALO.equalsIgnoreCase(v) ? GLASS_HALO : GLASS_DEFAULT;
     }
 
@@ -445,6 +497,7 @@ final class Config {
         List<String> libraryExcludedApps = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.library_excluded_apps)));
         String liveTv = res.getString(R.string.live_tv_package).trim();
         String liveTvAction = res.getString(R.string.live_tv_action).trim();
+        String glowApp = res.getString(R.string.glow_app).trim();
         String liveTvInputId = res.getString(R.string.live_tv_input_id).trim();
         List<String> launchActions = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.launch_actions)));
         List<String> appLabels = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.app_labels)));
@@ -494,6 +547,11 @@ final class Config {
         String vpn = res.getString(R.string.vpn_app).trim();
         boolean homeSettings = res.getBoolean(R.bool.show_home_settings_shortcut);
         boolean showStats = res.getBoolean(R.bool.show_stats);
+        boolean logoTiles = res.getBoolean(R.bool.logo_tiles);
+        boolean clockSeconds = res.getBoolean(R.bool.clock_seconds);
+        boolean eyeBlinks = res.getBoolean(R.bool.eye_blinks);
+        boolean focusNames = res.getBoolean(R.bool.focus_names);
+        boolean launchZoom = res.getBoolean(R.bool.launch_zoom);
         String gameDay = res.getString(R.string.game_day).trim();
         boolean library = res.getBoolean(R.bool.app_library);
         boolean librarySelection = res.getBoolean(R.bool.app_library_selection);
@@ -503,10 +561,12 @@ final class Config {
         int skyIntensity = res.getInteger(R.integer.sky_intensity);
         int[] settingsKeycodes = res.getIntArray(R.array.settings_key_keycodes);
         boolean settingsKeyPanel = res.getBoolean(R.bool.settings_key_panel);
+        boolean settingsKeyBar = res.getBoolean(R.bool.settings_key_bar);
         boolean restoreKeyServices = res.getBoolean(R.bool.restore_key_services);
         int[] inputKeycodes = res.getIntArray(R.array.input_key_keycodes);
         boolean handleViewInputs = res.getBoolean(R.bool.handle_view_inputs);
         List<String> appKeys = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.app_keys)));
+        List<String> eyes = new ArrayList<>(Arrays.asList(res.getStringArray(R.array.eyes)));
         String stockHomeRedirect = res.getString(R.string.stock_home_redirect).trim();
         boolean cinematic = res.getBoolean(R.bool.cinematic_home);
         boolean ambientGlow = res.getBoolean(R.bool.ambient_glow);
@@ -516,6 +576,7 @@ final class Config {
         boolean keyFilter = res.getBoolean(R.bool.key_filter);
         boolean gamepadPassthrough = res.getBoolean(R.bool.gamepad_passthrough);
         boolean consumeVolumeKeys = res.getBoolean(R.bool.consume_volume_keys);
+        boolean volumeRampPause = res.getBoolean(R.bool.volume_ramp_pause);
         boolean homeIgnoreChannelKeys = res.getBoolean(R.bool.home_ignore_channel_keys);
         boolean powerOnHome = res.getBoolean(R.bool.power_on_home);
         boolean homeLongPressHome = res.getBoolean(R.bool.home_long_press_home);
@@ -561,6 +622,7 @@ final class Config {
             libraryExcludedApps = stringList(json, "library_excluded_apps", libraryExcludedApps);
             liveTv = string(json, "live_tv_package", liveTv);
             liveTvAction = string(json, "live_tv_action", liveTvAction);
+            glowApp = string(json, "glow_app", glowApp).trim();
             liveTvInputId = string(json, "live_tv_input_id", liveTvInputId);
             launchActions = stringList(json, "launch_actions", launchActions);
             appLabels = stringList(json, "app_labels", appLabels);
@@ -610,6 +672,11 @@ final class Config {
             vpn = string(json, "vpn_app", vpn);
             homeSettings = bool(json, "show_home_settings_shortcut", homeSettings);
             showStats = bool(json, "show_stats", showStats);
+            logoTiles = bool(json, "logo_tiles", logoTiles);
+            clockSeconds = bool(json, "clock_seconds", clockSeconds);
+            eyeBlinks = bool(json, "eye_blinks", eyeBlinks);
+            focusNames = bool(json, "focus_names", focusNames);
+            launchZoom = bool(json, "launch_zoom", launchZoom);
             gameDay = string(json, "game_day", gameDay);
             library = bool(json, "app_library", library);
             librarySelection = bool(json, "app_library_selection", librarySelection);
@@ -619,10 +686,12 @@ final class Config {
             skyIntensity = integer(json, "sky_intensity", skyIntensity, 0, 100);
             settingsKeycodes = intArray(json, "settings_key_keycodes", settingsKeycodes);
             settingsKeyPanel = bool(json, "settings_key_panel", settingsKeyPanel);
+            settingsKeyBar = bool(json, "settings_key_bar", settingsKeyBar);
             restoreKeyServices = bool(json, "restore_key_services", restoreKeyServices);
             inputKeycodes = intArray(json, "input_key_keycodes", inputKeycodes);
             handleViewInputs = bool(json, "handle_view_inputs", handleViewInputs);
             appKeys = stringList(json, "app_keys", appKeys);
+            eyes = stringList(json, "eyes", eyes);
             stockHomeRedirect = string(json, "stock_home_redirect", stockHomeRedirect);
             cinematic = bool(json, "cinematic_home", cinematic);
             ambientGlow = bool(json, "ambient_glow", ambientGlow);
@@ -632,6 +701,7 @@ final class Config {
             keyFilter = bool(json, "key_filter", keyFilter);
             gamepadPassthrough = bool(json, "gamepad_passthrough", gamepadPassthrough);
             consumeVolumeKeys = bool(json, "consume_volume_keys", consumeVolumeKeys);
+            volumeRampPause = bool(json, "volume_ramp_pause", volumeRampPause);
             homeIgnoreChannelKeys = bool(json, "home_ignore_channel_keys", homeIgnoreChannelKeys);
             powerOnHome = bool(json, "power_on_home", powerOnHome);
             homeLongPressHome = bool(json, "home_long_press_home", homeLongPressHome);
@@ -685,6 +755,26 @@ final class Config {
         int rotationMinutes = json == null ? 0 : integer(json, "wallpaper_rotation_minutes", 0, 0, 1440);
         int wallpaperDim = json == null ? 0 : integer(json, "wallpaper_dim", 0, 0, 90);
         int dockOpacity = json == null ? 100 : integer(json, "dock_opacity", 100, 30, 100);
+        int glowOpacity = json == null ? 100 : integer(json, "glow_opacity", 100, 10, 100);
+        boolean lookMenu = json != null && bool(json, "look_menu", false);
+        boolean prismGlass = json != null && bool(json, "prism_glass", false);
+        boolean themeEyes = !eyes.isEmpty(), themeGlowApp = !glowApp.isEmpty();
+        boolean frostTiles = look(choices, LOOK_FROST, json != null && bool(json, "frost_tiles", false));
+        boolean dateGreeting = look(choices, LOOK_DATE, json != null && bool(json, "date_greeting", false));
+        logoTiles = look(choices, LOOK_LOGO_TILES, logoTiles);
+        clockSeconds = look(choices, LOOK_CLOCK_SECONDS, clockSeconds);
+        eyeBlinks = look(choices, LOOK_BLINKS, eyeBlinks);
+        dockTitle = look(choices, LOOK_DOCK_TITLE, dockTitle);
+        launchZoom = look(choices, LOOK_ZOOM, launchZoom);
+        // Eyes and the one glow colour need what only the theme can give, so the panel can only take them away.
+        if (!choices.getBoolean(LOOK_EYES, true)) eyes = new ArrayList<>();
+        if (!choices.getBoolean(LOOK_FIXED_GLOW, true)) glowApp = "";
+        if (choices.contains(LOOK_SOFT_GLOW)) glowOpacity = choices.getBoolean(LOOK_SOFT_GLOW, true) ? Math.min(glowOpacity, 30) : 100;
+        if (choices.contains(LOOK_SPOTLIGHT)) {
+            glassStyle = choices.getBoolean(LOOK_SPOTLIGHT, true) ? GLASS_SPOTLIGHT
+                    : GLASS_SPOTLIGHT.equals(glassStyle(glassStyle)) ? GLASS_SOFT : glassStyle;
+        }
+        prismGlass = prismGlass && choices.getBoolean(LOOK_GLASS, true);
         dockOpacity = chosenDockOpacity(choices.getInt(DOCK_OPACITY_KEY, -1), dockOpacity);
         clockFormat = choices.getString(CLOCK_FORMAT_KEY, clockFormat);
         String wallpaperOrder = json == null ? WallpaperRotation.ORDER_SHUFFLE
@@ -712,22 +802,33 @@ final class Config {
         Festival festival = json == null ? Festival.NONE : Festival.parse(festivalName(json),
                 string(json, "festival_until", ""), string(json, "greeting", ""), string(json, "accent_color", ""));
 
-        return new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
+        Config made = new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, glowApp, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
                 packageMap(appBanners), panelService, panelAction, panelExtra, coocaaSources, inputAction, inputSources, inputUriScheme, Math.max(1, columns),
                 Math.max(0, rowsBelow), animations, advancedEffects, shamsi, greetingName, moduleCards, reducedMotion, bootToLiveTv,
                 openOnStartChoice, dockTitle, dockRow, topMenu, launcherSettingsButton, reorderButton, showNetworkPill, showInputsPill,
                 iconOnlyButtons, iconOnlyInputs, libraryButton, showLibraryPill, wifiLabelWidth, alwaysShowNames, wallpaperTrueColor, focusOvershoot,
-                vpn, homeSettings, showStats, gameDay, library, librarySelection, libraryOkOpens, uniformTiles, background,
+                vpn, homeSettings, showStats, logoTiles, clockSeconds, focusNames, launchZoom, gameDay, library, librarySelection, libraryOkOpens, uniformTiles, background,
                 Math.max(0, Math.min(100, skyIntensity)), settingsKeycodes, settingsKeyPanel, restoreKeyServices, wallpaperEnabled, wallpaper,
-                wallpapers, rotationMinutes, wallpaperDim, dockOpacity, wallpaperOrder, applied, festival, inputKeycodes, appKeys, stockHomeRedirect,
+                wallpapers, rotationMinutes, wallpaperDim, dockOpacity, glowOpacity, lookMenu, prismGlass, wallpaperOrder, applied, festival, inputKeycodes, appKeys, eyes, stockHomeRedirect,
                 json == null ? Collections.emptyList() : raceCalendar(json), cinematic, ambientGlow, appGlow, fadeRows,
                 Math.max(0, idleClockMinutes), keyFilter, dockGlass, glowStyle, wallpaperCaptions, handleViewInputs, tileMenu, dockEvenPadding,
                 dockBand, cinematicDots, cinematicWhiteFocus, wifiStatusColor, cinematicScrim, cinematicArt, wallpaperMoods, gamepadPassthrough,
-                consumeVolumeKeys, homeIgnoreChannelKeys, powerOnHome, homeLongPressHome, wifiStatusWarnings, topBarApps, showGreeting, headerWhite, clockWallpaper,
+                consumeVolumeKeys, volumeRampPause, homeIgnoreChannelKeys, powerOnHome, homeLongPressHome, wifiStatusWarnings, topBarApps, showGreeting, headerWhite, clockWallpaper,
                 Math.max(0, Math.min(90, clockWallpaperDim)), clockGlow, glassStyle, singleRow && dockRow, dockBandAll, lunar, lunarOffset,
                 dateBelowClock, vpnPill, locale, powerOnHomeAlways, inputsConnectedOnly, inputsCecStateOnly,
                 Math.max(0, Math.min(600, openOnStartNetworkWait)), openOnStartOnWake, iconOnlyVpn, clockFormat, backOpensClock, glowSnap,
-                settingsKeyClearTask);
+                settingsKeyClearTask, settingsKeyBar);
+        made.frostTiles = frostTiles;
+        made.dateGreeting = dateGreeting;
+        made.themeEyes = themeEyes;
+        made.themeGlowApp = themeGlowApp;
+        made.eyeBlinks = eyeBlinks;
+        return made;
+    }
+
+    /** A Theme panel choice when one was made, else the theme's own value. */
+    private static boolean look(SharedPreferences choices, String key, boolean theme) {
+        return choices.contains(key) ? choices.getBoolean(key, theme) : theme;
     }
 
     /**

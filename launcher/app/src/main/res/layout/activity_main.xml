@@ -205,6 +205,13 @@
                     android:orientation="horizontal"
                     android:baselineAligned="true">
 
+                    <!-- clock_seconds: the whole clock as a counter dial, in place of the two text clocks. -->
+                    <com.gathin.tvhome.DialClock
+                        android:id="@+id/dial"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone" />
+
                     <TextClock
                         android:id="@+id/clock"
                         android:layout_width="wrap_content"
@@ -231,6 +238,7 @@
                         android:fontFamily="@string/font_medium"
                         android:letterSpacing="0.08"
                         android:textAllCaps="true" />
+
 
                     <View
                         android:id="@+id/clockDivider"
@@ -337,6 +345,13 @@
                     style="@style/TopButton"
                     android:text="@string/inputs"
                     android:drawableStart="@drawable/ic_input"
+                    android:nextFocusDown="@+id/grid" />
+
+                <TextView
+                    android:id="@+id/btnBluetooth"
+                    style="@style/TopButton"
+                    android:text="@string/bluetooth"
+                    android:drawableStart="@drawable/ic_bluetooth"
                     android:nextFocusDown="@+id/grid" />
 
                 <TextView

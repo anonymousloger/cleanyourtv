@@ -32,8 +32,14 @@ public class InputKeyService extends AccessibilityService {
     private boolean repairRecord;
     /** consume_volume_keys: Volume Up/Down go to VolumeKeys instead of on to the firmware. */
     private boolean consumeVolumeKeys;
+    /** settings_key_bar: the gear opens the bottom bar. Menu is not included. */
+    private boolean settingsKeyBar;
+    private int[] settingsKeycodes = new int[0];
+    private int[] settingsScancodes = new int[0];
     /** Stops key filtering while a game controller is connected; null unless gamepad_passthrough and key_filter. */
     private GamepadPassthrough gamepads;
+    /** volume_ramp_pause: stops key filtering for two seconds after a volume change; null unless it is on. */
+    private VolumeRampPause rampPause;
     /** The bound helper, for global actions Home's own key path asks for (RemoteKeys). */
     static InputKeyService running;
 
@@ -48,6 +54,9 @@ public class InputKeyService extends AccessibilityService {
         if (repairRecord) ServiceRepair.connected(this, getClass());
         inputKeycodes = config.inputKeycodes;
         consumeVolumeKeys = config.consumeVolumeKeys;
+        settingsKeyBar = config.settingsKeyBar;
+        settingsKeycodes = config.settingsKeycodes;
+        settingsScancodes = getResources().getIntArray(R.array.settings_key_scancodes);
         appKeys = RemoteKeys.parseAppKeys(config.appKeys);
         appScancodes = RemoteKeys.parseAppScancodes(config.appKeys);
         RemoteKeys.applyKeyFilter(this, config.keyFilter);
@@ -60,11 +69,34 @@ public class InputKeyService extends AccessibilityService {
             gamepads = new GamepadPassthrough(this);
             gamepads.start();
         }
+        if (config.volumeRampPause && config.keyFilter && !config.gamepadPassthrough && rampPause == null) {
+            rampPause = new VolumeRampPause(this);
+            rampPause.start();
+        }
+        // HomeKeyService owns the bar when both helpers are bound. This one takes it only on its own.
+        if (settingsKeyBar && HomeKeyService.running == null) QuickBarWindow.attach(this);
+        else QuickBarWindow.dismissIfHost(this);
     }
 
     private boolean isInputKey(int keyCode) {
         if (keyCode == KeyEvent.KEYCODE_TV || keyCode == KeyEvent.KEYCODE_TV_INPUT) return true;
         for (int code : inputKeycodes) if (keyCode == code) return true;
+        return false;
+    }
+
+    private boolean isBarKey(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) return false;
+        if (event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS) return false;
+        for (int code : settingsKeycodes) if (event.getKeyCode() == code) return true;
+        for (int code : settingsScancodes) if (event.getScanCode() == code) return true;
+        return false;
+    }
+
+    private boolean isSettingsKey(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) return false;
+        if (event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS) return true;
+        for (int code : settingsKeycodes) if (event.getKeyCode() == code) return true;
+        for (int code : settingsScancodes) if (event.getScanCode() == code) return true;
         return false;
     }
 
@@ -75,9 +107,12 @@ public class InputKeyService extends AccessibilityService {
         if (RemoteKeys.handle(this, event, RemoteKeys.tap(appScancodes.get(event.getScanCode()),
                 frontAppScancodes.get(event.getScanCode())),
                 holdAppScancodes.get(event.getScanCode()))) return true;
-        if (RemoteKeys.handle(this, event, RemoteKeys.tap(appKeys.get(event.getKeyCode()),
+        boolean barKey = isBarKey(event);
+        if (!(settingsKeyBar && barKey) && RemoteKeys.handle(this, event, RemoteKeys.tap(appKeys.get(event.getKeyCode()),
                 frontAppKeys.get(event.getKeyCode())),
                 holdAppKeys.get(event.getKeyCode()))) return true;
+        // After app_keys, so a gear button that is mapped to an app still opens that app.
+        if (settingsKeyBar && QuickBarWindow.handle(this, event, barKey)) return true;
         if (!isInputKey(event.getKeyCode())) return false;
         if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
             try {
@@ -101,7 +136,9 @@ public class InputKeyService extends AccessibilityService {
         if (running == this) running = null;
         RemoteKeys.release(this);
         if (gamepads != null) gamepads.stop();
+        if (rampPause != null) rampPause.stop();
         if (consumeVolumeKeys) VolumeKeys.stop();
+        QuickBarWindow.dismissIfHost(this);
         super.onDestroy();
     }
 

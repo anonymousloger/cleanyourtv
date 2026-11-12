@@ -57,6 +57,7 @@ public class HomeKeyService extends AccessibilityService {
     private int[] settingsScancodes = new int[0];
     private int[] settingsKeycodes = new int[0];
     private boolean settingsPanel;
+    private boolean settingsKeyBar;
     private boolean settingsClearTask;
     /** consume_volume_keys: Volume Up/Down go to VolumeKeys instead of on to the firmware. */
     private boolean consumeVolumeKeys;
@@ -86,6 +87,8 @@ public class HomeKeyService extends AccessibilityService {
     private BroadcastReceiver screenOnReceiver;
     /** Stops key filtering while a game controller is connected; null unless gamepad_passthrough and key_filter, or before the unlock. */
     private GamepadPassthrough gamepads;
+    /** volume_ramp_pause: stops key filtering for two seconds after a volume change; null unless it is on. */
+    private VolumeRampPause rampPause;
     /** Screen-off receiver while guard_off_in_standby is set; null otherwise. */
     private BroadcastReceiver standbyExit;
     /** disableSelf is how this service leaves for standby, not the user turning it off. */
@@ -150,7 +153,9 @@ public class HomeKeyService extends AccessibilityService {
             standbyExit = null;
         }
         if (gamepads != null) gamepads.stop();
+        if (rampPause != null) rampPause.stop();
         if (consumeVolumeKeys) VolumeKeys.stop();
+        QuickBarWindow.dismissIfHost(this);
         super.onDestroy();
     }
 
@@ -192,6 +197,7 @@ public class HomeKeyService extends AccessibilityService {
         if (repairRecord) ServiceRepair.connected(this, getClass());
         settingsKeycodes = config.settingsKeycodes;
         settingsPanel = config.settingsKeyPanel;
+        settingsKeyBar = config.settingsKeyBar;
         settingsClearTask = config.settingsKeyClearTask;
         consumeVolumeKeys = config.consumeVolumeKeys;
         appKeys = RemoteKeys.parseAppKeys(config.appKeys);
@@ -225,7 +231,7 @@ public class HomeKeyService extends AccessibilityService {
         }
         // home_key_service.xml subscribes to no events, so the redirects ask for window changes only when one is on.
         AccessibilityServiceInfo info = getServiceInfo();
-        if (info != null && (!stockHome.isEmpty() || !powerOnLiveTv.isEmpty() || watchFront)) {
+        if (info != null && (!stockHome.isEmpty() || !powerOnLiveTv.isEmpty() || watchFront || config.settingsKeyBar)) {
             info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
             setServiceInfo(info);
         }
@@ -238,6 +244,12 @@ public class HomeKeyService extends AccessibilityService {
             gamepads = new GamepadPassthrough(this);
             gamepads.start();
         }
+        if (config.volumeRampPause && config.keyFilter && !config.gamepadPassthrough && rampPause == null) {
+            rampPause = new VolumeRampPause(this);
+            rampPause.start();
+        }
+        if (config.settingsKeyBar) QuickBarWindow.attach(this);
+        else QuickBarWindow.dismissIfHost(this);
     }
 
     /** A tap's target: the "front:" entry while the button's own app is already in front, else the usual one. */
@@ -250,7 +262,20 @@ public class HomeKeyService extends AccessibilityService {
         return false;
     }
 
+    private boolean isBarKey(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) return false;
+        if (event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS) return false;
+        if (isSettingsScancode(event)) return true;
+        for (int code : settingsKeycodes) if (event.getKeyCode() == code) return true;
+        if (settingsKeycodes.length > 0) return false;
+        KeyCapture.log(event);
+        if (KeyCapture.matches(this, event)) return true;
+        // No button chosen yet: the next spare press is stored and opens the bar.
+        return settingsKeycodes.length == 0 && KeyCapture.saved(this) == 0 && KeyCapture.remember(this, event);
+    }
+
     private boolean isSettingsKey(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) return false;
         if (event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS) return true;
         if (isSettingsScancode(event)) return true;
         for (int code : settingsKeycodes) if (event.getKeyCode() == code) return true;
@@ -268,15 +293,21 @@ public class HomeKeyService extends AccessibilityService {
         // A scancode entry is more specific than any keycode, so it goes first.
         if (RemoteKeys.handle(this, event, inFront(appScancodes, frontAppScancodes, event.getScanCode()),
                 holdAppScancodes.get(event.getScanCode()))) return true;
-        // A keycode app_keys entry with a tap target wins over the Settings keycodes (InputKeyService opens it too, and
-        // RemoteKeys answers a press once), but not over a button named in settings_key_scancodes. A hold-only entry
-        // leaves the tap to Settings and still runs its hold.
+        // settings_key_bar: Info (settings_key_keycodes) opens the bar. The gear is KEYCODE_SETTINGS,
+        // a global key on this set, and is left for TV Settings.
+        boolean barKey = isBarKey(event);
         boolean settingsKey = isSettingsKey(event);
         String tap = inFront(appKeys, frontAppKeys, event.getKeyCode());
         String hold = holdAppKeys.get(event.getKeyCode());
-        if ((!settingsKey || (tap != null && !isSettingsScancode(event))) && RemoteKeys.handle(this, event, tap, hold)) {
+        // A theme can map this same button to "settings". The bar wins, or that mapping opens TV Settings instead.
+        if (!(settingsKeyBar && barKey)
+                && (!settingsKey || (tap != null && !isSettingsScancode(event)))
+                && RemoteKeys.handle(this, event, tap, hold)) {
             return true;
         }
+        if (settingsKeyBar && QuickBarWindow.handle(this, event, barKey)) return true;
+        if (settingsKeyBar && barKey) return true;
+        if (settingsKeyBar && event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS) return false;
         // The stock launcher handled the remote's Settings button; with it disabled the button does nothing.
         if (settingsKey) {
             RemoteKeys.handle(this, event, null, hold);

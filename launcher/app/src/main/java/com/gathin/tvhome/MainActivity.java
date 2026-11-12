@@ -29,6 +29,10 @@ import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothProfile;
+import android.media.MediaRouter;
 import android.media.tv.TvContract;
 import android.media.tv.TvInputInfo;
 import android.media.tv.TvInputManager;
@@ -37,6 +41,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.net.Uri;
+import android.net.wifi.WifiConfiguration;
 import android.net.wifi.WifiInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -178,12 +183,26 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private ValueAnimator ambientAnimator;
     /** config.xml glow_snap: the glow takes a new colour in one frame instead of the dip-and-fade. */
     private boolean glowSnap;
+    /** glow_app: one colour for every app, so the glow fades out and back in with the name instead of changing. */
+    private boolean glowFixed;
+    /** look_menu: the remote's Menu key opens the Look panel on Home. */
+    private boolean lookMenu;
+    /** The configuration Home was built with, for the Theme panel's rows. */
+    private Config themeCfg;
+    /** date_greeting: the line above the clock is "WED 11 NOV" instead of the greeting. */
+    private boolean dateGreeting;
+    /** eyes, and the view drawing them while the wallpaper is on screen. */
+    private java.util.List<String> eyesEntries = java.util.Collections.emptyList();
+    private EyesView eyesView;
+    /** glow_opacity as the alpha of the full-screen glow's drawable; 255 is the stock glow. */
+    private int glowAlpha = 255;
     private boolean heroShown;
     private boolean animations;
     private boolean advancedEffects;
     private TextView greeting;
     private View clockBlock;
     private View btnInputs;
+    private TextView btnBluetooth;
     /** config show_inputs_pill: false keeps the Inputs pill hidden even when the TV has inputs. */
     private boolean showInputsPill = true;
     private TextView btnWifi;
@@ -256,6 +275,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** config settings_key_keycodes / settings_key_panel, so the Settings button works on Home without HomeKeyService. */
     private int[] settingsKeycodes = new int[0];
     private boolean settingsKeyPanel;
+    private boolean settingsKeyBar;
     private boolean settingsKeyClearTask;
     /** Calmer motion for weak GPUs (config.xml, reduced_motion): stiff spring, short fades, no replay. */
     private boolean reducedMotion;
@@ -475,6 +495,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         applyViewInputsHandler(cfg.handleViewInputs);
         settingsKeycodes = cfg.settingsKeycodes;
         settingsKeyPanel = cfg.settingsKeyPanel;
+        settingsKeyBar = cfg.settingsKeyBar;
         settingsKeyClearTask = cfg.settingsKeyClearTask;
         COLUMNS = cfg.columns;
         animations = cfg.animations;
@@ -489,6 +510,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         homeIgnoreChannelKeys = cfg.homeIgnoreChannelKeys;
         idleClockMs = cfg.homeIdleClockMinutes * MINUTE_MS;
         backOpensClock = cfg.backOpensClock;
+        themeCfg = cfg;
+        if (cfg.clockSeconds) {
+            // The dial is the clock: the two text clocks it replaces leave the row.
+            DialClock dial = findViewById(R.id.dial);
+            dial.setFormat(clockFormat);
+            dial.setVisibility(View.VISIBLE);
+            findViewById(R.id.clock).setVisibility(View.GONE);
+            findViewById(R.id.ampm).setVisibility(View.GONE);
+        }
         bootToLiveTv = cfg.bootToLiveTv;
         bootInputId = LaunchActions.inputId(cfg.launchActions.get(cfg.liveTvPackage));
         openOnStartChoice = cfg.openOnStartChoice;
@@ -513,10 +543,26 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // the theme's background, so launch looks the same.
         getWindow().setBackgroundDrawable(null);
         wallpaperPlayer = new WallpaperPlayer(this, root, cfg);
+        // eyes: only over a single fixed wallpaper, as the positions belong to one picture.
+        eyesEntries = cfg.eyes;
+        if (!eyesEntries.isEmpty() && cfg.wallpaperRotationMinutes == 0) {
+            wallpaperPlayer.onPictureChanged(this::refreshEyes);
+            refreshEyes();
+        }
         sky = findViewById(R.id.sky);
         sky.setIntensity(cfg.skyIntensity);
         glass = findViewById(R.id.glass);
         glass.setStyle(cfg.glassStyle);
+        if (Config.GLASS_SPOTLIGHT.equals(cfg.glassStyle)) {
+            // The spotlight is light behind the tiles, not a slab over them: move it under the layer the grid is in.
+            View layer = findViewById(R.id.grid);
+            while (layer.getParent() != root && layer.getParent() instanceof View) layer = (View) layer.getParent();
+            int at = root.indexOfChild(layer);
+            if (at >= 0) {
+                root.removeView(glass);
+                root.addView(glass, at);
+            }
+        }
         if (festive) glass.setAccent(festival.accentColor());
         ambient = findViewById(R.id.ambient);
         // The glow is one bitmap, so its alpha can be applied while drawing it. Otherwise every frame of
@@ -524,6 +570,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         ambient.forceHasOverlappingRendering(false);
         ambientGlow = cfg.ambientGlow;
         glowSnap = cfg.glowSnap;
+        glowFixed = !cfg.glowApp.isEmpty();
+        lookMenu = cfg.lookMenu;
+        glowAlpha = Math.round(255 * cfg.glowOpacity / 100f);
         appGlow = cfg.appGlow;
         if (!ambientGlow) ambient.setVisibility(View.GONE);
         heroName = findViewById(R.id.heroName);
@@ -548,6 +597,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         clockRefresh = new ClockRefresh(clockBlock);
         greetingColor = greeting.getCurrentTextColor();
         if (!cfg.showGreeting) greeting.setVisibility(View.GONE);
+        dateGreeting = cfg.dateGreeting;
+        if (dateGreeting) {
+            // "WED 11 NOV" takes the greeting's line, so the long date beside the clock and its divider go.
+            greeting.setVisibility(View.VISIBLE);
+            greeting.setTextSize(15f);
+            greeting.setTextColor(0xE6FFFFFF);
+            findViewById(R.id.date).setVisibility(View.GONE);
+            findViewById(R.id.clockDivider).setVisibility(View.GONE);
+        }
         // Keep the other header layouts as designed: their extra lines change the block's centre.
         if (!cfg.showGreeting && !cfg.dateBelowClock && !cfg.shamsiDate && !cfg.lunarDate
                 && !cfg.topMenu && !getResources().getBoolean(R.bool.rtl_menu_bar)) {
@@ -688,7 +746,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             public void onChildViewDetachedFromWindow(@NonNull View v) {
             }
         });
-        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
+        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames || cfg.focusNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
                 singleRow, cfg.dockBandAll));
         if (cfg.fadeRows) TopFade.attach(grid, 48 * density);
         // Reduced motion: the tiles are simply there, with no entrance (reloadApps skips it there too).
@@ -820,9 +878,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
 
         btnInputs = findViewById(R.id.btnInputs);
+        btnBluetooth = findViewById(R.id.btnBluetooth);
         View btnSettings = findViewById(R.id.btnSettings);
         btnInputs.setOnClickListener(v -> showInputs());
-        btnWifi.setOnClickListener(v -> openNetworkPill());
+        btnBluetooth.setOnClickListener(v -> showBluetooth());
+        btnWifi.setOnClickListener(v -> showWifi());
         btnVpn.setOnClickListener(v -> openVpnPill());
         btnWifi.setOnLongClickListener(v -> {
             open(systemIntent(Settings.ACTION_WIFI_SETTINGS));
@@ -836,7 +896,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnSettings.setOnClickListener(v -> {
             if (launcherSettingsButton) startActivityForResult(
                     new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST);
-            else open(systemIntent(Settings.ACTION_SETTINGS));
+            else {
+                QuickBarWindow.allowNextSettings();
+                open(systemIntent(Settings.ACTION_SETTINGS));
+            }
         });
         btnReorder = findViewById(R.id.btnReorder);
         btnReorder.setOnClickListener(v -> toggleReorder());
@@ -882,7 +945,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         if (iconOnlyButtons) {
             if (cfg.wifiLabelWidth > 0) btnWifi.setMaxWidth(Math.round(cfg.wifiLabelWidth * density));
-            else makeIconOnly(btnWifi);
+            else             makeIconOnly(btnWifi);
+            makeIconOnly(btnBluetooth);
             makeIconOnly((TextView) btnSettings);
         }
         if (cfg.iconOnlyInputs) makeIconOnly((TextView) btnInputs);
@@ -915,6 +979,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && v.getId() == rightButton;
         };
         btnInputs.setOnKeyListener(pillKeys);
+        btnBluetooth.setOnKeyListener(pillKeys);
         btnWifi.setOnKeyListener(pillKeys);
         btnVpn.setOnKeyListener(pillKeys);
         btnSettings.setOnKeyListener(pillKeys);
@@ -922,7 +987,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnLibraryTop.setOnKeyListener(pillKeys);
         for (View button : topAppButtons) button.setOnKeyListener(pillKeys);
         if (advancedEffects) {
-            List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnSettings));
+            List<View> pills = new ArrayList<>(Arrays.asList(btnInputs, btnBluetooth, btnWifi, btnVpn, btnReorder, btnLibraryTop, btnSettings));
             pills.addAll(topAppButtons);
             for (View button : pills) {
                 button.setOnFocusChangeListener((view, focused) -> view.animate()
@@ -1090,6 +1155,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onResume() {
         super.onResume();
         resumed = true;
+        if (settingsKeyBar && QuickBarWindow.owns(this)) QuickBarWindow.attach(this);
         // A festival that started or ended while Home was in the background: rebuild with or without it.
         if (festive != festival.active(LocalDate.now())) {
             recreate();
@@ -1306,6 +1372,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        QuickBarWindow.dismissIfHost(this);
         // No UP reaches a paused Home, so a vendor-key hold it saw go down would still open its app later.
         // Only Home's own share is dropped: a key service that saw the same DOWN keeps its hold.
         RemoteKeys.release(this);
@@ -1400,12 +1467,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * or switched off by a force-stop) the stock launcher that used to handle the key is gone, and the button did
      * nothing even on Home.
      */
+    /** Info, plus settings_key_keycodes. The gear is left to the TV. Menu is never this button. */
+    private boolean isBarSettingsKey(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_MENU) return false;
+        if (event.getKeyCode() == KeyEvent.KEYCODE_SETTINGS) return false;
+        for (int code : settingsKeycodes) if (event.getKeyCode() == code) return true;
+        if (settingsKeycodes.length > 0) return false;
+        return KeyCapture.matches(this, event);
+    }
+
     private boolean handleSettingsKey(KeyEvent event) {
         for (int code : settingsKeycodes) {
             if (event.getKeyCode() != code) continue;
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
                 Intent settings = settingsKeyPanel ? new Intent(this, QuickSettingsActivity.class)
                         : systemIntent(Settings.ACTION_SETTINGS);
+                if (!settingsKeyPanel) QuickBarWindow.allowNextSettings();
                 // settings_key_clear_task, as in HomeKeyService: Back from Settings goes Home, not to a vendor page.
                 if (settingsKeyClearTask && !settingsKeyPanel) settings.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK);
                 open(settings);
@@ -1430,13 +1507,26 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (homeIgnoreChannelKeys && RemoteKeys.isChannelKey(event.getKeyCode())) return true;
+        // settings_key_bar: the gear opens the bottom bar. On Home this runs when no key helper is bound.
+        // Menu is not a settings key, so a Menu press still opens the tile menu.
+        if (settingsKeyBar) {
+            boolean settings = isBarSettingsKey(event);
+            if (QuickBarWindow.handle(this, event, settings)) return true;
+            // A helper owns the button. Don't also open the old Settings screen from Home.
+            if (settings && !QuickBarWindow.owns(this)) return true;
+        }
+        if (handleSettingsKey(event)) return true;
         // Vendor keys (TCL Netflix button, 4062) never reach the key services, only the focused window, so their
         // "hold:" entries run here too or nowhere. Only while resumed: onPause releases Home's holds, and a DOWN
         // taken after that would arm one nothing releases.
         if (resumed && event.getKeyCode() >= 1000 && RemoteKeys.handle(this, event, homeAppKeys.get(event.getKeyCode()),
                 homeHoldAppKeys.get(event.getKeyCode()))) return true;
-        if (handleSettingsKey(event)) return true;
         if (holdOk(event)) return true;
+        if (lookMenu && !reordering && openPopup == null && cardPrompt == null
+                && event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) showLookMenu();
+            return true;
+        }
         if (tileMenuEnabled && !reordering && openPopup == null && cardPrompt == null
                 && event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
             int position = focusedTilePosition();
@@ -1821,7 +1911,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         Rect r = tileRect;
         r.set(0, 0, card.getWidth(), card.getHeight());
         root.offsetDescendantRectToMyCoords(card, r);
-        float pad = 6f * density;        // matches GlassView's glow inset
+        float pad = glass.inset();
         float scale = adapter.focusScale();
         float w = card.getWidth() * scale + 2 * pad;
         float h = card.getHeight() * scale + 2 * pad;
@@ -1886,7 +1976,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // fade out left the grid on plain black.
             showGlowOnly(position);
             // Scroll just enough so the whole glass (not only the tile) is visible.
-            revealRect.set(0, -(int) pad * 2, item.getWidth(), item.getHeight() + (int) pad);
+            revealRect.set(0, -(int) (12 * density), item.getWidth(), item.getHeight() + (int) (6 * density));
             grid.requestChildRectangleOnScreen(item, revealRect, reducedMotion);
         }
     }
@@ -1898,7 +1988,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         RecyclerView.ViewHolder vh = grid.findViewHolderForAdapterPosition(pos);
         View card = vh == null ? null : vh.itemView.findViewById(R.id.card);
         if (card == null || card.getWidth() <= 0 || !card.isFocused()) return;
-        float pad = 6f * density;
+        float pad = glass.inset();
         float scale = adapter.focusScale();
         int w = (int) (card.getWidth() * scale + 2 * pad);
         int h = (int) (card.getHeight() * scale + 2 * pad);
@@ -1917,7 +2007,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private void showHero(int position, float dockTopInRoot) {
         String label = adapter.labelAt(position);
-        int color = adapter.ambientColorAt(position);
+        int color = adapter.screenGlowColorAt(position);
         float y = dockTopInRoot - 14 * density - 26 * density - hero.getHeight();
         boolean changed = !label.contentEquals(heroName.getText());
         if (cinematic && heroArtAlpha > 0f) showHeroArt(position);
@@ -1960,7 +2050,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 hero.setTranslationX(12 * density);
                 hero.animate().alpha(1f).translationX(0f).setDuration(200).start();
             }).start();
-            if (ambientGlow && advancedEffects) {
+            if (ambientGlow && glowFixed) {
+                stopAmbientAnimation();
+                ambient.animate().alpha(0f).setDuration(120).withEndAction(() -> {
+                    setAmbient(color);
+                    ambient.animate().alpha(1f).setDuration(200).start();
+                }).start();
+            } else if (ambientGlow && advancedEffects) {
                 transitionAmbient(color);
             } else if (ambientGlow && color != ambientColor && glowSnap) {
                 ambient.animate().cancel();
@@ -2167,6 +2263,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         // The default tint mode, SRC_IN, keeps the mask's alpha and takes the colour from the tint.
         glow.setTint(0xFF000000 | color);
+        if (glowAlpha < 255) glow.setAlpha(glowAlpha);
     }
 
     private void transitionAmbient(int color) {
@@ -2196,7 +2293,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * name above the dock does not show (every grid tile has its name underneath).
      */
     private void showGlowOnly(int position) {
-        int color = adapter.ambientColorAt(position);
+        int color = adapter.screenGlowColorAt(position);
         stopAmbientAnimation();
         hero.animate().cancel();
         ambient.animate().cancel();
@@ -2763,7 +2860,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             else res = R.string.good_night;
         }
         String festiveGreeting = festive ? festival.greetingText(getResources()) : "";
-        if (!festiveGreeting.isEmpty()) {
+        if (dateGreeting) {
+            // Three letters each for the day and the month; the view sets them in capitals.
+            greeting.setText(new java.text.SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(new java.util.Date()));
+        } else if (!festiveGreeting.isEmpty()) {
             greeting.setText(festiveGreeting);
             greeting.setTextColor(liftTowardsWhite(festival.accentColor(), 0.25f));
         } else {
@@ -3133,6 +3233,197 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         g += (int) ((255 - g) * amount);
         b += (int) ((255 - b) * amount);
         return 0xFF000000 | (r << 16) | (g << 8) | b;
+    }
+
+    /**
+     * Bluetooth, in the same list as Inputs: paired devices, with the connected one marked.
+     * Picking one switches the audio output to it. A set that will not list them opens Bluetooth settings.
+     */
+    @SuppressWarnings("deprecation")
+    private void showBluetooth() {
+        try {
+            View anchor = btnBluetooth.getVisibility() == View.VISIBLE ? btnBluetooth : findViewById(R.id.btnSettings);
+            View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
+            LinearLayout rows = panel.findViewById(R.id.rows);
+            PopupWindow popup = glassPopup(panel, (int) (260 * density));
+            MediaRouter router = (MediaRouter) getSystemService(Context.MEDIA_ROUTER_SERVICE);
+            java.util.Set<String> listed = new java.util.HashSet<>();
+            if (router != null) {
+                MediaRouter.RouteInfo selected = router.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO);
+                for (int i = 0; i < router.getRouteCount(); i++) {
+                    MediaRouter.RouteInfo route = router.getRouteAt(i);
+                    if ((route.getSupportedTypes() & MediaRouter.ROUTE_TYPE_LIVE_AUDIO) == 0) continue;
+                    CharSequence label = route.getName();
+                    if (label == null || label.length() == 0) continue;
+                    listed.add(label.toString());
+                    boolean on = route.equals(selected);
+                    MediaRouter.RouteInfo pick = route;
+                    addInputRow(rows, popup, R.drawable.ic_bluetooth, label.toString(),
+                            on ? TvInputManager.INPUT_STATE_CONNECTED : -1,
+                            () -> router.selectRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, pick));
+                }
+            }
+            BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+            try {
+                java.util.Set<BluetoothDevice> bonded = adapter == null ? null : adapter.getBondedDevices();
+                if (bonded != null) {
+                    for (BluetoothDevice device : bonded) {
+                        String name;
+                        try {
+                            name = device.getName();
+                        } catch (SecurityException e) {
+                            name = null;
+                        }
+                        if (name == null || name.isEmpty() || listed.contains(name)) continue;
+                        addInputRow(rows, popup, R.drawable.ic_bluetooth, name, -1, () -> connectBluetooth(device));
+                    }
+                }
+            } catch (SecurityException ignored) {
+            }
+            if (rows.getChildCount() == 0) {
+                addInputRow(rows, popup, R.drawable.ic_bluetooth, getString(R.string.no_paired_devices), -1,
+                        () -> open(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
+            }
+            panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            popup.setWidth(Math.max((int) (220 * density), Math.min(panel.getMeasuredWidth(), (int) (420 * density))));
+            dropIn(popup, panel, anchor, getResources().getBoolean(R.bool.rtl_menu_bar) ? Gravity.END : Gravity.START);
+            rows.getChildAt(0).requestFocus();
+        } catch (RuntimeException e) {
+            Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Switch audio to a paired device when the system lists it as an output, otherwise open its settings. */
+    @SuppressWarnings("deprecation")
+    private void connectBluetooth(BluetoothDevice device) {
+        String name;
+        try {
+            name = device.getName();
+        } catch (SecurityException e) {
+            name = null;
+        }
+        MediaRouter router = (MediaRouter) getSystemService(Context.MEDIA_ROUTER_SERVICE);
+        if (router != null && name != null) {
+            for (int i = 0; i < router.getRouteCount(); i++) {
+                MediaRouter.RouteInfo route = router.getRouteAt(i);
+                if ((route.getSupportedTypes() & MediaRouter.ROUTE_TYPE_LIVE_AUDIO) == 0) continue;
+                if (route.getName() != null && name.contentEquals(route.getName())) {
+                    router.selectRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO, route);
+                    return;
+                }
+            }
+        }
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter == null) {
+            open(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+            return;
+        }
+        adapter.getProfileProxy(this, new BluetoothProfile.ServiceListener() {
+            @Override
+            public void onServiceConnected(int profile, BluetoothProfile proxy) {
+                try {
+                    java.lang.reflect.Method connect = proxy.getClass().getDeclaredMethod("connect", BluetoothDevice.class);
+                    connect.setAccessible(true);
+                    connect.invoke(proxy, device);
+                } catch (Exception e) {
+                    open(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+                }
+                adapter.closeProfileProxy(profile, proxy);
+            }
+
+            @Override
+            public void onServiceDisconnected(int profile) {
+            }
+        }, BluetoothProfile.A2DP);
+    }
+
+    /**
+     * Wi-Fi, in the same list as Inputs: networks the TV can see, strongest first.
+     * A saved or open network is joined. A locked network that is not saved opens Wi-Fi settings.
+     */
+    @SuppressWarnings("deprecation")
+    private void showWifi() {
+        View anchor = btnWifi.getVisibility() == View.VISIBLE ? btnWifi : findViewById(R.id.btnSettings);
+        View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
+        LinearLayout rows = panel.findViewById(R.id.rows);
+        PopupWindow popup = glassPopup(panel, (int) (260 * density));
+        WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+        String current = "";
+        java.util.Set<String> saved = new java.util.HashSet<>();
+        if (wifi != null) {
+            try {
+                wifi.startScan();
+            } catch (SecurityException ignored) {
+            }
+            WifiInfo info = wifi.getConnectionInfo();
+            if (info != null && info.getSSID() != null) current = info.getSSID().replace("\"", "");
+            try {
+                java.util.List<WifiConfiguration> configs = wifi.getConfiguredNetworks();
+                if (configs != null) for (WifiConfiguration config : configs) if (config.SSID != null) saved.add(config.SSID);
+            } catch (SecurityException ignored) {
+            }
+            java.util.Map<String, android.net.wifi.ScanResult> best = new java.util.LinkedHashMap<>();
+            java.util.List<android.net.wifi.ScanResult> results = null;
+            try {
+                results = wifi.getScanResults();
+            } catch (SecurityException ignored) {
+                // No location permission: the list stays empty and the row opens Wi-Fi settings.
+            }
+            if (results != null) {
+                for (android.net.wifi.ScanResult result : results) {
+                    if (result.SSID == null || result.SSID.isEmpty()) continue;
+                    android.net.wifi.ScanResult older = best.get(result.SSID);
+                    if (older == null || result.level > older.level) best.put(result.SSID, result);
+                }
+            }
+            java.util.List<android.net.wifi.ScanResult> sorted = new java.util.ArrayList<>(best.values());
+            sorted.sort((a, b) -> Integer.compare(b.level, a.level));
+            for (android.net.wifi.ScanResult result : sorted) {
+                boolean on = result.SSID.equals(current);
+                addInputRow(rows, popup, R.drawable.ic_wifi, result.SSID,
+                        on ? TvInputManager.INPUT_STATE_CONNECTED : -1, () -> connectWifi(wifi, result, saved));
+            }
+        }
+        if (rows.getChildCount() == 0) {
+            addInputRow(rows, popup, R.drawable.ic_wifi, getString(R.string.wifi), -1,
+                    () -> open(systemIntent(Settings.ACTION_WIFI_SETTINGS)));
+        }
+        panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        popup.setWidth(Math.max((int) (220 * density), Math.min(panel.getMeasuredWidth(), (int) (420 * density))));
+        dropIn(popup, panel, anchor, getResources().getBoolean(R.bool.rtl_menu_bar) ? Gravity.END : Gravity.START);
+        rows.getChildAt(0).requestFocus();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void connectWifi(WifiManager wifi, android.net.wifi.ScanResult result, java.util.Set<String> saved) {
+        String quoted = "\"" + result.SSID + "\"";
+        try {
+            if (saved.contains(quoted)) {
+                java.util.List<WifiConfiguration> configs = wifi.getConfiguredNetworks();
+                if (configs != null) {
+                    for (WifiConfiguration config : configs) {
+                        if (!quoted.equals(config.SSID)) continue;
+                        wifi.enableNetwork(config.networkId, true);
+                        wifi.reconnect();
+                        return;
+                    }
+                }
+            }
+            String caps = result.capabilities == null ? "" : result.capabilities;
+            boolean openNet = !caps.contains("WEP") && !caps.contains("WPA") && !caps.contains("PSK") && !caps.contains("EAP");
+            if (openNet) {
+                WifiConfiguration config = new WifiConfiguration();
+                config.SSID = quoted;
+                config.allowedKeyManagement.set(WifiConfiguration.KeyMgmt.NONE);
+                int id = wifi.addNetwork(config);
+                if (id != -1 && wifi.enableNetwork(id, true)) {
+                    wifi.reconnect();
+                    return;
+                }
+            }
+        } catch (SecurityException ignored) {
+        }
+        open(systemIntent(Settings.ACTION_WIFI_SETTINGS));
     }
 
     /**
@@ -3685,7 +3976,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         PopupWindow popup = glassPopup(panel, (int) (220 * density));
         // Inputs opens its own list once this one has closed.
         if (showInputsMenuRow) addInputRow(rows, popup, R.drawable.ic_input, getString(R.string.inputs), -1, () -> root.post(this::showInputs));
-        addInputRow(rows, popup, R.drawable.ic_wifi, getString(R.string.quick_network), -1, this::openNetworkPill);
+        addInputRow(rows, popup, R.drawable.ic_wifi, getString(R.string.quick_network), -1, () -> root.post(this::showWifi));
         CharSequence network = wifiIconOnly ? btnWifi.getContentDescription() : btnWifi.getText();
         if (!TextUtils.isEmpty(network)) {
             TextView status = rows.getChildAt(rows.getChildCount() - 1).findViewById(R.id.status);
@@ -3697,8 +3988,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             addInputRow(rows, popup, R.drawable.ic_home_settings_pill, getString(R.string.launcher_settings), -1,
                     () -> startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST));
         } else {
-            addInputRow(rows, popup, R.drawable.ic_settings, getString(R.string.settings), -1,
-                    () -> open(systemIntent(Settings.ACTION_SETTINGS)));
+            addInputRow(rows, popup, R.drawable.ic_settings, getString(R.string.settings), -1, () -> {
+                QuickBarWindow.allowNextSettings();
+                open(systemIntent(Settings.ACTION_SETTINGS));
+            });
         }
         panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
         popup.setWidth(Math.max((int) (220 * density), Math.min(panel.getMeasuredWidth(), (int) (360 * density))));
@@ -3995,6 +4288,189 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         cardPrompt = dialog;
         dialog.show();
         keep.requestFocus();
+    }
+
+    /**
+     * eyes: built over the wallpaper on screen, and taken away with it when Android has Home release the picture.
+     */
+    private void refreshEyes() {
+        if (eyesView != null) {
+            root.removeView(eyesView);
+            eyesView = null;
+        }
+        Bitmap picture = wallpaperPlayer.picture();
+        if (picture == null || isDestroyed()) return;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        // Decoration only: whatever goes wrong building it, Home must still start.
+        EyesView eyes = null;
+        try {
+            eyes = new EyesView(this, eyesEntries, picture, dm.widthPixels, dm.heightPixels, themeCfg != null && themeCfg.eyeBlinks);
+        } catch (RuntimeException | OutOfMemoryError ignored) {
+        }
+        if (eyes == null || eyes.isEmpty()) return;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(eyes.patchWidth(), eyes.patchHeight());
+        lp.leftMargin = eyes.patchLeft();
+        lp.topMargin = eyes.patchTop();
+        root.addView(eyes, 1, lp);
+        eyesView = eyes;
+    }
+
+    @Override
+    public void onThemeRequested() {
+        showLookMenu();
+    }
+
+    /**
+     * look_menu: the Theme panel, from the Theme pill beside the App library pill or the remote's Menu key. It
+     * slides in over the right two fifths of the screen, like the TV's own Settings, with one On/Off row per part
+     * of the look. A row writes the owner's choice next to the Launcher settings choices (Config reads the "look_"
+     * keys over the theme), and Home is rebuilt when the panel closes after a change.
+     */
+    private void showLookMenu() {
+        final SharedPreferences prefs = getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE);
+        final Config c = themeCfg;
+        if (c == null) return;
+        // A null key is a section heading. A heading is left out when every row under it is absent.
+        List<Object[]> items = new ArrayList<>();
+        addLookSection(items, "Icons",
+                lookRow(Config.LOOK_LOGO_TILES, "Logo-only app icons", c.logoTiles),
+                lookRow(Config.LOOK_FROST, "Frosted glass behind the logos", c.frostTiles));
+        addLookSection(items, "Focus",
+                lookRow(Config.LOOK_SPOTLIGHT, "Spotlight on the selected app", Config.GLASS_SPOTLIGHT.equals(c.glassStyle)),
+                lookRow(Config.LOOK_DOCK_TITLE, "App name above the dock", c.dockTitle),
+                lookRow(Config.LOOK_ZOOM, "Zoom when an app opens", c.launchZoom));
+        addLookSection(items, "Clock",
+                lookRow(Config.LOOK_CLOCK_SECONDS, "Dial clock with seconds", c.clockSeconds),
+                lookRow(Config.LOOK_DATE, "Day and date above the clock", c.dateGreeting));
+        if (c.themeEyes) {
+            addLookSection(items, "Eyes",
+                    lookRow(Config.LOOK_EYES, "Moving eyes", !c.eyes.isEmpty()),
+                    lookRow(Config.LOOK_BLINKS, "Eye blinks", c.eyeBlinks));
+        }
+        addLookSection(items, "Glow",
+                c.themeGlowApp ? lookRow(Config.LOOK_FIXED_GLOW, "One colour for the screen glow", !c.glowApp.isEmpty()) : null,
+                lookRow(Config.LOOK_SOFT_GLOW, "Soft screen glow", c.glowOpacity < 100));
+        if (c.volumeRampPause) {
+            addLookSection(items, "Remote",
+                    lookRow(Config.LOOK_VOLUME_RAMP, "Volume: tap, then hold to ramp",
+                            prefs.getBoolean(Config.LOOK_VOLUME_RAMP, true)));
+        }
+        final int width = Math.round(getResources().getDisplayMetrics().widthPixels * 0.4f);
+        int pad = Math.round(28 * density), rowPad = Math.round(14 * density);
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(pad, pad + rowPad, pad, pad);
+        panel.setBackgroundColor(0xF20E0E12);
+        TextView title = new TextView(this);
+        title.setText("Theme");
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(28);
+        title.setTypeface(UiFont.get(this, R.string.font_medium));
+        title.setPadding(rowPad, 0, rowPad, 0);
+        panel.addView(title);
+        TextView hint = new TextView(this);
+        hint.setText("Switch parts of this look on or off");
+        hint.setTextColor(0x99FFFFFF);
+        hint.setTextSize(14);
+        hint.setTypeface(UiFont.get(this, R.string.font_regular));
+        hint.setPadding(rowPad, rowPad / 2, rowPad, rowPad * 2);
+        panel.addView(hint);
+        LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        scroll.addView(list);
+        panel.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        final boolean[] changed = {false};
+        View first = null;
+        boolean firstSection = true;
+        for (Object[] item : items) {
+            final String key = (String) item[0];
+            if (key == null) {
+                TextView heading = new TextView(this);
+                heading.setText((String) item[1]);
+                heading.setTextColor(0x99FFFFFF);
+                heading.setTextSize(13);
+                heading.setLetterSpacing(0.08f);
+                heading.setAllCaps(true);
+                heading.setTypeface(UiFont.get(this, R.string.font_medium));
+                heading.setPadding(rowPad, firstSection ? 0 : rowPad + rowPad / 2, rowPad, rowPad / 3);
+                heading.setFocusable(false);
+                list.addView(heading);
+                firstSection = false;
+                continue;
+            }
+            final boolean[] on = {(Boolean) item[2]};
+            final LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(rowPad, rowPad, rowPad, rowPad);
+            row.setFocusable(true);
+            row.setClickable(true);
+            final GradientDrawable lit = new GradientDrawable();
+            lit.setCornerRadius(14 * density);
+            lit.setColor(0);
+            row.setBackground(lit);
+            TextView label = new TextView(this);
+            label.setText((String) item[1]);
+            label.setTextColor(0xFFFFFFFF);
+            label.setTextSize(17);
+            label.setTypeface(UiFont.get(this, R.string.font_regular));
+            row.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            final TextView state = new TextView(this);
+            state.setText(on[0] ? "On" : "Off");
+            state.setTextColor(on[0] ? 0xFFFFFFFF : 0x80FFFFFF);
+            state.setTextSize(15);
+            state.setTypeface(UiFont.get(this, R.string.font_medium));
+            row.addView(state);
+            row.setOnFocusChangeListener((v, focused) -> lit.setColor(focused ? 0x2EFFFFFF : 0));
+            row.setOnClickListener(v -> {
+                on[0] = !on[0];
+                prefs.edit().putBoolean(key, on[0]).apply();
+                state.setText(on[0] ? "On" : "Off");
+                state.setTextColor(on[0] ? 0xFFFFFFFF : 0x80FFFFFF);
+                changed[0] = true;
+            });
+            list.addView(row);
+            if (first == null) first = row;
+        }
+        final Dialog dialog = new Dialog(this, android.R.style.Theme_Translucent_NoTitleBar);
+        dialog.setContentView(panel);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setLayout(width, ViewGroup.LayoutParams.MATCH_PARENT);
+            w.setGravity(Gravity.END);
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setDimAmount(0.35f);
+        }
+        dialog.setOnKeyListener((d, keyCode, event) -> {
+            if (keyCode != KeyEvent.KEYCODE_MENU) return false;
+            if (event.getAction() == KeyEvent.ACTION_UP) d.dismiss();
+            return true;
+        });
+        dialog.setOnDismissListener(d -> {
+            if (changed[0]) recreate();
+        });
+        dialog.show();
+        if (animations && !reducedMotion) {
+            panel.setTranslationX(width);
+            panel.animate().translationX(0f).setDuration(220).start();
+        }
+        if (first != null) first.requestFocus();
+    }
+
+    /** One On/Off row for the Theme panel: the preference key, its label, and whether it is on. */
+    private static Object[] lookRow(String key, String label, boolean on) {
+        return new Object[]{key, label, on};
+    }
+
+    /** A heading plus the rows that exist. A null row is a switch this theme does not offer. */
+    private static void addLookSection(List<Object[]> items, String title, Object[]... rows) {
+        boolean any = false;
+        for (Object[] row : rows) if (row != null) any = true;
+        if (!any) return;
+        items.add(new Object[]{null, title, null});
+        for (Object[] row : rows) if (row != null) items.add(row);
     }
 
     /** Writes the owner's decision and rebuilds the tiles; focus is left where it is. */
