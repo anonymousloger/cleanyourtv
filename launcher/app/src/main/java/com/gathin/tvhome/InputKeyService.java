@@ -36,10 +36,8 @@ public class InputKeyService extends AccessibilityService {
     private boolean settingsKeyBar;
     private int[] settingsKeycodes = new int[0];
     private int[] settingsScancodes = new int[0];
-    /** Stops key filtering while a game controller is connected; null unless gamepad_passthrough and key_filter. */
+    /** Stops key filtering while a game controller is connected or after a volume change; null unless gamepad_passthrough or volume_pauses_filter, and key_filter. */
     private GamepadPassthrough gamepads;
-    /** volume_ramp_pause: stops key filtering for two seconds after a volume change; null unless it is on. */
-    private VolumeRampPause rampPause;
     /** The bound helper, for global actions Home's own key path asks for (RemoteKeys). */
     static InputKeyService running;
 
@@ -64,15 +62,8 @@ public class InputKeyService extends AccessibilityService {
         holdAppScancodes = RemoteKeys.parseHoldAppScancodes(config.appKeys);
         frontAppKeys = RemoteKeys.parseFrontAppKeys(config.appKeys);
         frontAppScancodes = RemoteKeys.parseFrontAppScancodes(config.appKeys);
-        // gamepad_passthrough, off by default. Only with key_filter on: off, the service never filters keys.
-        if (config.gamepadPassthrough && config.keyFilter && gamepads == null) {
-            gamepads = new GamepadPassthrough(this);
-            gamepads.start();
-        }
-        if (config.volumeRampPause && config.keyFilter && !config.gamepadPassthrough && rampPause == null) {
-            rampPause = new VolumeRampPause(this);
-            rampPause.start();
-        }
+        // gamepad_passthrough and volume_pauses_filter, off by default.
+        if (gamepads == null) gamepads = GamepadPassthrough.start(this, config);
         // HomeKeyService owns the bar when both helpers are bound. This one takes it only on its own.
         if (settingsKeyBar && HomeKeyService.running == null) QuickBarWindow.attach(this);
         else QuickBarWindow.dismissIfHost(this);
@@ -117,7 +108,7 @@ public class InputKeyService extends AccessibilityService {
         if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
             try {
                 startActivity(new Intent(ACTION_VIEW_INPUTS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            } catch (ActivityNotFoundException ignored) {
+            } catch (ActivityNotFoundException | SecurityException ignored) {
             }
         }
         return true;
@@ -136,7 +127,6 @@ public class InputKeyService extends AccessibilityService {
         if (running == this) running = null;
         RemoteKeys.release(this);
         if (gamepads != null) gamepads.stop();
-        if (rampPause != null) rampPause.stop();
         if (consumeVolumeKeys) VolumeKeys.stop();
         QuickBarWindow.dismissIfHost(this);
         super.onDestroy();

@@ -2706,7 +2706,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             button.setCompoundDrawableTintList(null);
             button.setContentDescription(label);
             Intent target = launch;
-            button.setOnClickListener(v -> open(new Intent(target)));
+            // An input: action switches the TV input, as the tile for the same app does.
+            String inputId = LaunchActions.inputId(launchActions.get(pkg));
+            if (inputId != null) button.setOnClickListener(v -> openInput(inputId));
+            else button.setOnClickListener(v -> open(new Intent(target)));
             // After the network pill and the VPN pill; the Hebrew bar runs the other way, so before both there.
             bar.addView(button, bar.indexOfChild(getResources().getBoolean(R.bool.rtl_menu_bar) ? btnVpn : btnWifi));
             topAppButtons.add(button);
@@ -2845,7 +2848,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             else if (hour < 21) res = R.string.good_afternoon;
             else res = R.string.good_night;
         } else if ("da".equals(lang)) {
-            // Danish day parts: "God morgen" until 11, then "God formiddag" to noon.
+            // Danish day parts: "Godmorgen" until 11, then "God formiddag" to noon.
             if (hour < 5) res = R.string.good_night;
             else if (hour < 11) res = R.string.good_morning;
             else if (hour < 12) res = R.string.good_forenoon;
@@ -4350,11 +4353,6 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         addLookSection(items, "Glow",
                 c.themeGlowApp ? lookRow(Config.LOOK_FIXED_GLOW, "One colour for the screen glow", !c.glowApp.isEmpty()) : null,
                 lookRow(Config.LOOK_SOFT_GLOW, "Soft screen glow", c.glowOpacity < 100));
-        if (c.volumeRampPause) {
-            addLookSection(items, "Remote",
-                    lookRow(Config.LOOK_VOLUME_RAMP, "Volume: tap, then hold to ramp",
-                            prefs.getBoolean(Config.LOOK_VOLUME_RAMP, true)));
-        }
         final int width = Math.round(getResources().getDisplayMetrics().widthPixels * 0.4f);
         int pad = Math.round(28 * density), rowPad = Math.round(14 * density);
         LinearLayout panel = new LinearLayout(this);
