@@ -64,6 +64,14 @@ final class QuickBarWindow {
     private static boolean pictureOpen;
     private static int audioAt;
     private static int pictureAt;
+    /** A TV setting's dial (Sound mode, Color, Wide mode) is open in this tile, or -1. Same dial, other entries. */
+    private static int sliceOpen = -1;
+    private static String[] sliceItems = new String[0];
+    private static int sliceAt;
+    /** What the TV says each of its own settings is now, read when the bar opens and after each change. */
+    private static final java.util.Map<Integer, TvControl.Row> TV = new java.util.HashMap<>();
+    /** The panel backlight answers, so Brightness moves it instead of dimming the picture with a veil. */
+    private static boolean tvBacklight;
     /**
      * The picture mode last sent from this bar, a number from QuickBar.PICTURE_MODES, or -1. The TV offers no
      * public way to read the live one, so this is what the tile shows.
@@ -171,9 +179,8 @@ final class QuickBarWindow {
                 return false;
             }
             if (up) {
-                if (audioOpen || pictureOpen) {
-                    audioOpen = false;
-                    pictureOpen = false;
+                if (audioOpen || pictureOpen || sliceOpen >= 0) {
+                    closeDials();
                     rebuild();
                     return true;
                 }
@@ -199,6 +206,8 @@ final class QuickBarWindow {
                 int step = code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1;
                 if (pictureOpen) {
                     pictureAt = QuickBar.wrap(pictureAt, step, QuickBar.PICTURE_MODES.length);
+                } else if (sliceOpen >= 0) {
+                    sliceAt = QuickBar.wrap(sliceAt, step, sliceItems.length);
                 } else if (audioOpen) {
                     audioAt = QuickBar.wrap(audioAt, step, audioList.size());
                 } else if (adjust == QuickBar.BRIGHTNESS) {
@@ -250,15 +259,37 @@ final class QuickBarWindow {
             return;
         }
         if (focusId == QuickBar.BRIGHTNESS || focusId == QuickBar.SLEEP) {
-            audioOpen = false;
-            pictureOpen = false;
+            closeDials();
             adjust = adjust == focusId ? -1 : focusId;
             rebuild();
+            return;
+        }
+        if (focusId == QuickBar.SOUND || focusId == QuickBar.COLOR || focusId == QuickBar.WIDE) {
+            adjust = -1;
+            audioOpen = false;
+            pictureOpen = false;
+            if (sliceOpen == focusId) applySlice();
+            else openSlice(focusId);
+            return;
+        }
+        if (focusId == QuickBar.AUTO_PICTURE || focusId == QuickBar.LIGHT) {
+            closeDials();
+            flipTv(focusId);
+            return;
+        }
+        TvControl.Row tvPicture = TV.get(QuickBar.PICTURE);
+        if (focusId == QuickBar.PICTURE && tvPicture != null && tvPicture.found) {
+            adjust = -1;
+            audioOpen = false;
+            pictureOpen = false;
+            if (sliceOpen == focusId) applySlice();
+            else openSlice(focusId);
             return;
         }
         if (focusId == QuickBar.PICTURE) {
             adjust = -1;
             audioOpen = false;
+            sliceOpen = -1;
             if (pictureOpen) {
                 applyPicture();
             } else {
@@ -271,6 +302,7 @@ final class QuickBarWindow {
         if (focusId == QuickBar.AUDIO) {
             adjust = -1;
             pictureOpen = false;
+            sliceOpen = -1;
             if (audioOpen) chooseAudio();
             else showAudio();
             return;
@@ -301,6 +333,7 @@ final class QuickBarWindow {
 
     /** The tile whose dial is open, or -1. */
     private static int dialId() {
+        if (sliceOpen >= 0) return sliceOpen;
         if (pictureOpen) return QuickBar.PICTURE;
         if (audioOpen) return QuickBar.AUDIO;
         return adjust == QuickBar.SLEEP ? QuickBar.SLEEP : -1;
@@ -318,31 +351,18 @@ final class QuickBarWindow {
                     Toast.makeText(host, R.string.not_available, Toast.LENGTH_SHORT).show();
                 }
                 return;
-            case QuickBar.AUTO_PICTURE:
-            case QuickBar.COLOR:
-            case QuickBar.LIGHT:
-            case QuickBar.WIDE:
-                openComponent("com.android.tv.settings",
-                        "com.android.tv.settings.device.displaysound.DisplaySoundActivity",
-                        Settings.ACTION_DISPLAY_SETTINGS);
-                return;
-            case QuickBar.SOUND:
-                openComponent("com.android.tv.settings",
-                        "com.android.tv.settings.device.displaysound.DisplaySoundActivity",
-                        Settings.ACTION_SOUND_SETTINGS);
-                return;
             case QuickBar.POWER:
-                openComponent("com.realtek.menu", "com.realtek.menu.MainActivity", Settings.ACTION_SETTINGS);
+                powerMenu();
                 return;
             case QuickBar.PICTURE_OFF:
                 hideBar();
                 showPicture();
                 return;
             case QuickBar.BLUETOOTH:
-                if (!cycleAudio()) openSettings(Settings.ACTION_BLUETOOTH_SETTINGS);
+                if (!cycleAudio()) Toast.makeText(host, R.string.quick_bar_no_speaker, Toast.LENGTH_SHORT).show();
                 break;
             case QuickBar.ACCESS:
-                openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                toggleCaptions();
                 return;
             case QuickBar.PARENTAL:
                 refuse(id);
@@ -383,32 +403,127 @@ final class QuickBarWindow {
         }
     }
 
-    /** A page of this TV's own settings app. Other sets get the standard settings action. */
-    private static void openComponent(String pkg, String cls, String settingsAction) {
-        hideBar();
-        try {
-            host.getPackageManager().getPackageInfo(pkg, 0);
-            host.startActivity(new Intent().setComponent(new ComponentName(pkg, cls))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (PackageManager.NameNotFoundException missing) {
-            openSettings(settingsAction);
-        } catch (ActivityNotFoundException | SecurityException e) {
-            openSettings(settingsAction);
+    private static String tvPath(int id) {
+        switch (id) {
+            case QuickBar.PICTURE: return "MainMenu_Picture";
+            case QuickBar.SOUND: return "MainMenu_Sound";
+            case QuickBar.COLOR:
+            case QuickBar.AUTO_PICTURE: return "MainMenu_Picture/Pic_Adv_Settings";
+            case QuickBar.WIDE: return "MainMenu_Screen";
+            case QuickBar.LIGHT:
+            case QuickBar.BRIGHTNESS: return "MainMenu_Picture/Pic_Backlight";
+            default: return null;
         }
     }
 
-    private static void openSettings(String action) {
-        hideBar();
-        try {
-            host.startActivity(SystemSettings.intent(host, action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } catch (ActivityNotFoundException | SecurityException e) {
-            Toast.makeText(host, R.string.not_available, Toast.LENGTH_SHORT).show();
+    private static String tvKey(int id) {
+        switch (id) {
+            case QuickBar.PICTURE: return "Pic_Picture_Mode";
+            case QuickBar.SOUND: return "Sound_Item_Sound_Style";
+            case QuickBar.COLOR: return "Pic_Color_Temperature";
+            case QuickBar.WIDE: return "Dias_Pic_Aspect_Ratio";
+            case QuickBar.AUTO_PICTURE: return "Pic_AI_PQ";
+            case QuickBar.LIGHT: return "Pic_Dynamic_Backlight";
+            case QuickBar.BRIGHTNESS: return "Pic_Backlight_SeekBar";
+            default: return null;
         }
+    }
+
+    private static void closeDials() {
+        audioOpen = false;
+        pictureOpen = false;
+        sliceOpen = -1;
+    }
+
+    /** Reads the TV's own value of every tile that is one of its settings, and redraws when the bar is open. */
+    private static void refreshTv() {
+        if (host == null) return;
+        final int[] ids = {QuickBar.PICTURE, QuickBar.SOUND, QuickBar.COLOR, QuickBar.WIDE, QuickBar.AUTO_PICTURE, QuickBar.LIGHT,
+                QuickBar.BRIGHTNESS};
+        for (final int id : ids) {
+            TvControl.read(host, tvPath(id), tvKey(id), row -> gotTv(id, row));
+        }
+    }
+
+    private static void gotTv(int id, TvControl.Row row) {
+        TV.put(id, row);
+        if (id == QuickBar.BRIGHTNESS) {
+            tvBacklight = row.found;
+            if (row.found && adjust != QuickBar.BRIGHTNESS) brightPct = Math.max(row.min, Math.min(100, row.value));
+        }
+        if (bar != null) rebuild();
+    }
+
+    /** Opens the dial of a TV setting on the choices the TV lists, the one in force marked. */
+    private static void openSlice(final int id) {
+        TvControl.read(host, tvPath(id), tvKey(id), row -> {
+            if (bar == null || focusId != id) return;
+            TV.put(id, row);
+            if (!row.found || row.choices.length == 0) {
+                refuse(id);
+                rebuild();
+                return;
+            }
+            sliceItems = row.choices;
+            sliceAt = Math.max(0, row.selected);
+            sliceOpen = id;
+            rebuild();
+        });
+    }
+
+    private static void applySlice() {
+        final int id = sliceOpen, at = sliceAt;
+        sliceOpen = -1;
+        rebuild();
+        TvControl.pick(host, tvPath(id), tvKey(id), at, row -> gotTv(id, row));
+    }
+
+    /** A TV switch (AI picture, Dynamic backlight): the other state. */
+    private static void flipTv(final int id) {
+        TvControl.Row now = TV.get(id);
+        if (now == null || !now.found) {
+            refuse(id);
+            return;
+        }
+        TvControl.toggle(host, tvPath(id), tvKey(id), !now.on, row -> gotTv(id, row));
+    }
+
+    private static void setBacklight(int percent) {
+        TvControl.slide(host, tvPath(QuickBar.BRIGHTNESS), tvKey(QuickBar.BRIGHTNESS), percent, null);
+    }
+
+    /** The system power menu (power off, restart), over whatever is playing; not Settings. */
+    private static void powerMenu() {
+        hideBar();
+        if (host instanceof AccessibilityService
+                && ((AccessibilityService) host).performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)) {
+            return;
+        }
+        Toast.makeText(host, R.string.not_available, Toast.LENGTH_SHORT).show();
+    }
+
+    private static boolean captionsOn() {
+        try {
+            return Settings.Secure.getInt(host.getContentResolver(), "accessibility_captioning_enabled", 0) == 1;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Subtitles on or off for apps that follow the system's caption setting. Needs the secure-settings grant. */
+    private static void toggleCaptions() {
+        try {
+            Settings.Secure.putInt(host.getContentResolver(), "accessibility_captioning_enabled", captionsOn() ? 0 : 1);
+        } catch (SecurityException e) {
+            Toast.makeText(host, R.string.quick_bar_needs_grant, Toast.LENGTH_LONG).show();
+        }
+        rebuild();
     }
 
     private static void nudgeBright(int step) {
-        brightPct = Math.max(0, Math.min(100, brightPct + step * 5));
-        if (!writeBrightness(brightPct)) applyDim();
+        brightPct = Math.max(tvBacklight ? 10 : 0, Math.min(100, brightPct + step * 5));
+        if (tvBacklight) setBacklight(brightPct);
+        else if (!writeBrightness(brightPct)) applyDim();
         save();
         rebuild();
     }
@@ -572,6 +687,7 @@ final class QuickBarWindow {
             return;
         }
         bar = stack;
+        refreshTv();
     }
 
     private static void hideBar() {
@@ -774,6 +890,7 @@ final class QuickBarWindow {
 
     /** The entries of the dial in tile id. */
     private static String[] dialItems(int id) {
+        if (id == sliceOpen) return sliceItems;
         if (id == QuickBar.PICTURE) return host.getResources().getStringArray(R.array.quick_bar_picture_modes);
         String[] out;
         if (id == QuickBar.AUDIO) {
@@ -794,11 +911,14 @@ final class QuickBarWindow {
     }
 
     private static int dialAt(int id) {
+        if (id == sliceOpen) return sliceAt;
         return id == QuickBar.PICTURE ? pictureAt : id == QuickBar.AUDIO ? audioAt : sleep;
     }
 
     /** The entry already in force, which the dial marks with a check; Sleep applies as it scrolls, so none. */
     private static int dialApplied(int id) {
+        TvControl.Row tv = TV.get(id);
+        if (id == sliceOpen) return tv == null ? -1 : tv.selected;
         if (id == QuickBar.PICTURE) return QuickBar.indexOfMode(pictureMode);
         return id == QuickBar.AUDIO ? currentAudio() : -1;
     }
@@ -806,7 +926,7 @@ final class QuickBarWindow {
     private static String hintText() {
         if (moving) return host.getString(R.string.quick_bar_hint_moving);
         if (editing) return host.getString(R.string.quick_bar_hint_edit);
-        if (pictureOpen || audioOpen) return host.getString(R.string.quick_bar_hint_dial);
+        if (pictureOpen || audioOpen || sliceOpen >= 0) return host.getString(R.string.quick_bar_hint_dial);
         if (adjust == QuickBar.SLEEP) return host.getString(R.string.quick_bar_hint_sleep);
         if (adjust >= 0) return host.getString(R.string.quick_bar_hint_adjust);
         return host.getString(R.string.quick_bar_hint);
@@ -864,6 +984,10 @@ final class QuickBarWindow {
         }
         switch (id) {
             case QuickBar.PICTURE: {
+                TvControl.Row tv = TV.get(id);
+                if (tv != null && tv.found && tv.selected >= 0 && tv.selected < tv.choices.length) {
+                    return tv.choices[tv.selected];
+                }
                 int at = QuickBar.indexOfMode(pictureMode);
                 return at < 0 ? "" : host.getResources().getStringArray(R.array.quick_bar_picture_modes)[at];
             }
@@ -876,6 +1000,23 @@ final class QuickBarWindow {
                 int minutes = QuickBar.SLEEP_MINUTES[sleep % QuickBar.SLEEP_MINUTES.length];
                 return minutes == 0 ? host.getString(R.string.quick_bar_off)
                         : host.getString(R.string.race_countdown_minutes, minutes);
+            case QuickBar.SOUND:
+            case QuickBar.COLOR:
+            case QuickBar.WIDE: {
+                TvControl.Row row = TV.get(id);
+                if (row == null) return "";
+                return !row.found ? host.getString(R.string.not_available)
+                        : row.selected >= 0 && row.selected < row.choices.length ? row.choices[row.selected] : "";
+            }
+            case QuickBar.AUTO_PICTURE:
+            case QuickBar.LIGHT: {
+                TvControl.Row row = TV.get(id);
+                if (row == null) return "";
+                return !row.found ? host.getString(R.string.not_available)
+                        : host.getString(row.on ? R.string.quick_bar_on : R.string.quick_bar_off);
+            }
+            case QuickBar.ACCESS:
+                return host.getString(captionsOn() ? R.string.quick_bar_on : R.string.quick_bar_off);
             case QuickBar.NOTES: return host.getString(R.string.quick_bar_none);
             case QuickBar.PARENTAL:
                 return host.getString(R.string.not_available);
