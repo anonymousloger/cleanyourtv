@@ -22,7 +22,13 @@ import java.util.Locale;
  * Home in the background, nothing is posted.
  */
 public class DialClock extends View implements Runnable {
-    static final long ROLL_MS = 320;
+    /**
+     * How long a digit takes to roll, and how often it is redrawn while it does. Every frame repaints the whole
+     * screen on some boards (no partial updates), and the seconds roll once a second, so a long roll at the
+     * display's rate kept Home drawing about 22 frames a second all day (10% of a core, plus the compositor).
+     */
+    static final long ROLL_MS = 200;
+    static final long STEP_MS = 40;
     /** Wheels: hour tens, hour ones, minute tens, minute ones, second tens, second ones. */
     private static final int WHEELS = 6;
     /** A wheel that shows nothing: the hour's tens before ten o'clock on a 12-hour clock. */
@@ -211,6 +217,6 @@ public class DialClock extends View implements Runnable {
             sx += smallCell;
         }
         if (!is24) moving |= roll(canvas, tag, x + side / 2f, side / 2f, base, tagCap, halfBefore, half, halfRolled);
-        if (moving) postInvalidateOnAnimation();
+        if (moving) postInvalidateDelayed(STEP_MS);
     }
 }
