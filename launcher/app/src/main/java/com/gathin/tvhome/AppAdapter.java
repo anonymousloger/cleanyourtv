@@ -226,6 +226,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     private final boolean uniformTiles;
     /** Every app tile is its mark in whitish grey on no card (logo_tiles, LogoMask). */
     private final boolean logoTiles;
+    /** The finished marks, so a rebuild (every wake from standby) does not draw them again; null without logo_tiles. */
+    private final LogoCache logoCache;
     /** focus_names: a dock tile shows its name under it while focused. launch_zoom: an app grows out of its tile. */
     private final boolean focusNames, launchZoom;
     /** frost_tiles: a pane of frosted glass in the app's colour behind each mark. look_menu: the Theme pill. */
@@ -263,6 +265,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         this.appBanners = cfg.appBanners;
         this.uniformTiles = cfg.uniformTiles;
         this.logoTiles = cfg.logoTiles;
+        this.logoCache = cfg.logoTiles ? new LogoCache(ctx) : null;
         this.focusNames = cfg.focusNames;
         this.launchZoom = cfg.launchZoom;
         this.frostTiles = cfg.frostTiles;
@@ -316,6 +319,20 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             String label = card != null ? card.label : Cards.cleanLabel(
                     appLabels.containsKey(pkg) ? appLabels.get(pkg) : String.valueOf(ri.loadLabel(pm)), pkg);
             if (!seen.add(pkg + '\n' + label)) continue;
+            // logo_tiles: a mark made before is read back, and neither the banner nor the icon is loaded for it.
+            String markKey = null;
+            if (logoCache != null && card == null) {
+                String source = uniformTiles ? "u" : appBanners.containsKey(pkg) ? "o" + appBanners.get(pkg)
+                        : iconTiles.contains(pkg) ? "i" : "b";
+                markKey = logoCache.key(pkg, source);
+                LogoCache.Hit hit = markKey == null ? null : logoCache.get(markKey, ctx.getResources());
+                if (hit != null) {
+                    Entry cached = new Entry(label, component, hit.mark, null);
+                    cached.ambient = hit.ambient;
+                    fresh.add(cached);
+                    continue;
+                }
+            }
             Drawable banner = null;
             // uniform_tiles draws the icon, so an app's banner is never loaded. A module card keeps its banner.
             if (!(uniformTiles && card == null)) {
@@ -330,13 +347,16 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             } else if (logoTiles) {
                 // The glow keeps the app's own colour, sampled before the artwork is reduced to its mark.
                 Drawable art = banner != null ? banner : icon;
-                Entry entry = new Entry(label, component, LogoMask.of(ctx.getResources(), art, banner != null), null);
+                Drawable mark = LogoMask.of(ctx.getResources(), art, banner != null);
+                Entry entry = new Entry(label, component, mark, null);
                 entry.ambient = vividColor(art);
+                if (markKey != null && mark != null) logoCache.put(markKey, mark, entry.ambient);
                 fresh.add(entry);
             } else {
                 fresh.add(new Entry(label, component, banner, icon));
             }
         }
+        if (logoCache != null) logoCache.sweep();
         Collections.sort(fresh, (a, b) -> {
             // The owner's own order first; tiles it does not know (new installs) follow by the rule below.
             int saved = Order.compare(savedRanks, a.component.flattenToShortString(), b.component.flattenToShortString());

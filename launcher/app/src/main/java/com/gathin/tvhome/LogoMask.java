@@ -142,6 +142,11 @@ final class LogoMask {
         float left = (W - w) / 2f;
         canvas.drawBitmap(big, null, new RectF(left, 0f, left + w, H), paint);
         big.recycle();
+        return wrap(res, out);
+    }
+
+    /** A mark's bitmap as the tile draws it; also what {@link LogoCache} makes of one read back from its folder. */
+    static Drawable wrap(Resources res, Bitmap out) {
         out.setHasMipMap(true);
         BitmapDrawable drawable = new BitmapDrawable(res, out);
         drawable.setFilterBitmap(true);
